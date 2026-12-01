@@ -100,6 +100,18 @@ export async function runHudChecks(browser) {
       await page.setViewportSize(before)
       await launch(page,firstSave)
       const entry=await checkTarget(page,before,1,'launch')
+      const aim = await page.evaluate(() => {
+        const run=window.hudObservation.run, canvas=document.querySelector('#space')
+        const box=canvas.getBoundingClientRect(), x=Math.floor(box.width/2), y=Math.floor(box.height/2)
+        function point(kind) {
+          canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:42,pointerType:kind,
+            clientX:box.left+x, clientY:box.top+y}))
+          return [run.target.x,run.target.y]
+        }
+        return {mouse:point('mouse'), touch:point('touch'), x, y}
+      })
+      assert.deepEqual(aim.mouse,[aim.x,aim.y],'mouse uses actual pointer position')
+      assert.deepEqual(aim.touch,[aim.x,aim.y-34],'touch aims 34 CSS pixels above the finger')
       const calls=await page.evaluate(()=>window.hudObservation.calls)
       await page.setViewportSize(after)
       const resized=await checkTarget(page,after,calls+1,'resize')
