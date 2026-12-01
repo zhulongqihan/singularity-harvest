@@ -1,4 +1,5 @@
 const paths: Record<string, string> = {
+  archive: '<path d="M4 7h16v14H4zM3 3h18v4H3zM9 11h6m-5 3h4"/>',
   orbit: '<circle cx="12" cy="12" r="5.6"/><ellipse cx="12" cy="12" rx="11" ry="3.1" transform="rotate(-33 12 12)"/>',
   audio: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m2-11q7 7 0 14"/>',
   mute: '<path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/>',

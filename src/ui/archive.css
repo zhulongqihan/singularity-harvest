@@ -1,0 +1,20 @@
+.archive-panel{width:min(710px,94vw);max-height:90dvh;padding:26px 30px;background:#0d161e;border-color:#42565d}
+.archive-panel header{margin-bottom:18px}.archive-panel header small,.archive-print small{display:block;font:10px var(--mono);color:#95bfc1;letter-spacing:.2em;margin-bottom:6px}
+.archive-tabs{display:flex;border-bottom:1px solid #34464d;gap:24px}
+.archive-tabs button{padding:8px 0 12px;color:#aab8bf;font-size:14px;border-bottom:2px solid transparent}
+.archive-tabs button[aria-pressed=true]{color:#ffe1a7;border-color:#d2ab70}.archive-tabs b{font:10px var(--mono);margin-left:5px;white-space:nowrap}
+.archive-pages{display:grid;grid-template-columns:38% 1fr;min-height:310px;margin-top:17px;gap:24px}
+.archive-index{display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:4px}
+.archive-index button{display:flex;align-items:center;gap:6px;min-height:42px;border:1px solid #283a42;color:#9facb4;text-align:left;padding:6px;font-size:12px;line-height:1.35}
+.archive-index button[aria-pressed=true]{border-color:#a98a5d;color:#ffe1aa;background:#b9975720}
+.archive-index b{font:10px var(--mono);color:#88a1a9}.archive-index i{width:4px;height:4px;flex:none;border-radius:50%}.archive-index .unread i{background:#e9bc76;box-shadow:0 0 5px #d9a453}
+.archive-print{border-left:1px solid #34464d;padding:3px 0 8px 24px}.negative{display:block;color:#94c5c2;width:min(156px,70%);margin:0 auto 13px}
+.archive-print h3{font:400 25px var(--serif);color:#f1d7a6;margin:9px 0}.archive-print p{font:15px/1.9 var(--serif);margin:0;color:#d6dedc;text-wrap:pretty}
+.medals-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#293941;margin-top:18px;border:1px solid #293941}
+.medal{display:flex;align-items:center;gap:13px;background:#0d171f;padding:13px 12px;color:#879aa6}.medal svg{width:33px;flex:none}
+.medal h3{font:500 15px var(--sans);margin:0;color:#c7d1d4}.medal p{margin:4px 0;color:#aab9bf;font:12px/1.45 var(--sans)}.medal small{font:10px var(--mono);color:#94aab4}
+.medal.earned svg,.medal.earned small{color:#eeca8b}.medal.earned{background:#192022}
+.medal-strip{display:flex;align-items:center;justify-content:space-between;width:100%;gap:7px;border-top:1px solid #34464d;padding:13px 2px 0;color:#a6b8bd}
+.medal-strip span{font-size:12px;letter-spacing:.1em}.medal-strip i{color:#576b75;display:flex}.medal-strip i.earned{color:#e4bd7e}.medal-strip svg{width:21px;height:21px}
+@media(max-width:450px){.medal-strip span{font-size:10px}.medal-strip svg{width:17px;height:17px}}
+@media(max-width:620px){.archive-panel{padding:19px}.archive-pages{grid-template-columns:1fr;gap:14px}.archive-print{border-left:0;border-top:1px solid #34464d;padding:13px 0 0}.negative{float:right;width:72px;margin:0 0 4px 6px}.archive-index{grid-template-columns:repeat(3,1fr)}.archive-index button{min-height:36px}.archive-print p{font-size:14px}.medal{gap:7px;padding:10px 6px}.medal svg{width:24px}.archive-panel header{margin-bottom:10px}.archive-tabs{gap:13px}}
