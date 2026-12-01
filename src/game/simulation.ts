@@ -1,0 +1,490 @@
+import type {
+  Crystal, CrystalType, Particle, Shockwave, Projectile, LightningArc, Satellite, LootOrb,
+  FloatingText, Well, CometWarning, Point, SimEvent, PlayerStats, RunSummary
+} from './types'
+
+const TAU = Math.PI * 2
+const DT = 1 / 60
+const RULES = {
+  cyan: { hp: 10, dust: 4, radius: 9, color: '#4DF0FF' },
+  gold: { hp: 34, dust: 22, radius: 14, color: '#FFD15C' },
+  volatile: { hp: 16, dust: 9, radius: 11, color: '#FF4668' },
+  comet: { hp: 44, dust: 38, radius: 16, color: '#C86BFF' },
+} as const
+
+type Detonation = Point & { delay: number; radius: number; damage: number; combo: number; volatile: boolean }
+type Nova = Point & { count: number }
+
+export function seededRandom(seed: number) {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 4294967296
+  }
+}
+export const comboFor = (n: number, stats: PlayerStats) =>
+  (1 + stats.comboCoefficient * Math.pow(n, 1.35)) * stats.comboMultiplier
+
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
+const removeExpired = <T extends { life: number }>(items: T[]) => {
+  let count = 0
+  for (const item of items) if (item.life > 0) items[count++] = item
+  items.length = count
+}
+
+/** A run uses CSS pixels, seconds, and a fixed 60 Hz simulation clock. */
+export class Simulation {
+  x: number
+  y: number
+  target: Point
+  readonly eventHorizonR = 18
+  elapsed = 0
+  remaining: number
+  phase: 'active' | 'settling' | 'done' = 'active'
+  charging = false
+  chargeTime = 0
+  capturedCount = 0
+  lastCombo = 1
+  maxCombo = 1
+  dust = 0
+  cores = 0
+  kills = 0
+  shake = 0
+  hitstop = 0
+  implosion = 0
+  feverTime = 0
+  crystals: Crystal[] = []
+  particles: Particle[] = []
+  shockwaves: Shockwave[] = []
+  projectiles: Projectile[] = []
+  arcs: LightningArc[] = []
+  satellites: Satellite[] = []
+  orbs: LootOrb[] = []
+  texts: FloatingText[] = []
+  wells: Well[] = []
+  binaries: Point[] = []
+  warnings: CometWarning[] = []
+  private events: SimEvent[] = []
+  private detonations: Detonation[] = []
+  private nova: Nova | null = null
+  private accumulator = 0
+  private spawnCredit = 0
+  private nextComet = 0
+  private settling = 0
+  private nextArc = 0
+  private serial = 0
+  private frame = 0
+  private autoCooldown = 0
+  private readonly crystalLimit: number
+
+  constructor(readonly stats: PlayerStats, public width: number, public height: number,
+    private readonly rng: () => number = Math.random, readonly bankedCores = 0, readonly overdrive = 0) {
+    this.x = width / 2
+    this.y = height / 2
+    this.target = { x: this.x, y: this.y }
+    this.remaining = stats.duration
+    this.crystalLimit = Math.min(180, Math.round((30 + 4 * Math.min(overdrive, 38)) * stats.density))
+    this.nextComet = this.cometPeriod() - 0.65
+    for (let i = 0; i < this.crystalLimit; i++) {
+      // Seed a small, immediately readable first orbit around the entry point.
+      if (i < 5) {
+        const a = TAU * (i + this.rng() * 0.4) / 5
+        const r = 55 + this.rng() * 45
+        this.spawnCrystal(this.pickType(), this.x + Math.cos(a) * r, this.y + Math.sin(a) * r)
+      } else this.spawnCrystal()
+    }
+    for (let i = 0; i < stats.droneCount; i++) this.satellites.push({
+      x: this.x, y: this.y, angle: i * TAU / stats.droneCount, cooldown: i * 0.12
+    })
+    this.updateBinaries()
+  }
+
+  resize(width: number, height: number) {
+    const sx = width / this.width, sy = height / this.height
+    const points: Point[] = [this, this.target, ...this.crystals, ...this.orbs, ...this.satellites, ...this.wells,
+      ...this.projectiles, ...this.detonations, ...this.warnings, ...this.shockwaves, ...this.particles, ...this.texts]
+    if (this.nova) points.push(this.nova)
+    for (const arc of this.arcs) points.push(arc.from, arc.to)
+    for (const p of points) { p.x *= sx; p.y *= sy }
+    for (const c of this.crystals) c.trail.length = 0
+    this.width = width; this.height = height
+    this.updateBinaries()
+  }
+  setPointer(x: number, y: number) {
+    this.target = { x: clamp(x, 0, this.width), y: clamp(y, 0, this.height) }
+  }
+  setCharging(on: boolean) {
+    if (this.phase !== 'active' || this.charging === on) return
+    this.charging = on
+    this.signal(on ? 'charge' : 'release', this.chargeTime)
+    if (on) this.chargeTime = 0
+    else { this.collapse(); this.chargeTime = 0 }
+  }
+  collapse() {
+    if (this.nova || this.phase !== 'active') return
+    const n = this.countCaptured()
+    this.nova = { x: this.x, y: this.y, count: n }
+    this.implosion = 0.05
+  }
+  drainEvents() { return this.events.splice(0) }
+  summary(): RunSummary {
+    return { dust: this.dust, cores: this.cores, kills: this.kills, maxCombo: this.maxCombo, duration: this.elapsed }
+  }
+  private signal(type: SimEvent['type'], value = 1) { this.events.push({ type, value }) }
+  private pickType(): CrystalType {
+    const roll = this.rng()
+    const red = this.stats.volatileLevel ? 0.07 + this.stats.volatileLevel * 0.025 : 0
+    if (roll < red) return 'volatile'
+    if (this.stats.goldLevel && roll < red + 0.07 + this.stats.goldLevel * 0.026) return 'gold'
+    return 'cyan'
+  }
+  spawnCrystal(type: CrystalType = this.pickType(), x = this.rng() * this.width, y = this.rng() * this.height): Crystal | undefined {
+    if (this.crystals.length >= 180) return
+    const rule = RULES[type], speed = 4 + this.rng() * 12, angle = this.rng() * TAU
+    const hp = rule.hp * (1 + Math.min(100, this.overdrive) * 0.14)
+    const crystal = { x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, type, hp, maxHp: hp,
+      id: ++this.serial, radius: rule.radius * (0.88 + this.rng() * 0.36), angle, spin: this.rng() - 0.5,
+      flash: 0, vulnerable: false, trail: [] }
+    this.crystals.push(crystal)
+    return crystal
+  }
+  update(dt: number) {
+    if (this.phase === 'done' || !Number.isFinite(dt)) return
+    this.accumulator += Math.min(0.05, Math.max(0, dt))
+    while (this.accumulator >= DT - 1e-10) {
+      this.accumulator -= DT
+      this.step()
+    }
+  }
+  private step() {
+    if (this.phase === 'done') return
+    if (this.phase === 'settling') {
+      this.settling -= DT
+      const slowDt = DT * 0.22
+      for (const crystal of this.crystals) {
+        crystal.x += crystal.vx * slowDt
+        crystal.y += crystal.vy * slowDt
+        crystal.angle += crystal.spin * slowDt
+      }
+      this.animate(slowDt)
+      this.collect(DT, true)
+      if (this.settling <= 1e-8) {
+        for (const orb of this.orbs) this.credit(orb)
+        this.orbs.length = 0
+        this.phase = 'done'; this.signal('end')
+      }
+      return
+    }
+    this.frame++
+    this.elapsed = Math.min(this.stats.duration, this.elapsed + DT)
+    this.remaining = Math.max(0, this.stats.duration - this.elapsed)
+    this.animate(DT)
+    this.collect(DT, false)
+    if (this.hitstop > 0) this.hitstop -= DT
+    else this.advance()
+    if (this.remaining <= 1e-7) {
+      if (this.nova) this.burst(this.nova)
+      this.phase = 'settling'; this.settling = 0.45; this.charging = false
+      this.signal('release')
+    }
+  }
+  private advance() {
+    this.x += (this.target.x - this.x) * 0.26
+    this.y += (this.target.y - this.y) * 0.26
+    this.feverTime = Math.max(0, this.feverTime - DT)
+    this.autoCooldown = Math.max(0, this.autoCooldown - DT)
+    this.nextArc -= DT
+    this.updateBinaries()
+    if (this.charging) this.chargeTime += DT
+    this.applySecondary()
+    this.moveCrystals()
+    if (this.nova) {
+      this.implosion -= DT
+      if (this.implosion <= 1e-8) this.burst(this.nova)
+    } else if (this.charging && this.stats.autoNovaThreshold && this.capturedCount >= this.stats.autoNovaThreshold && this.autoCooldown <= 0) {
+      this.collapse()
+    }
+    this.moveProjectiles()
+    this.flySatellites()
+    this.crystals = this.crystals.filter(c => c.hp > 0)
+    this.replenish()
+  }
+  private updateBinaries() {
+    this.binaries.length = 0
+    for (let i = 0; i < this.stats.binaryCount; i++) {
+      const a = this.elapsed * 1.75 + i * Math.PI, r = this.stats.captureRadius * 0.66
+      this.binaries.push({ x: this.x + Math.cos(a) * r, y: this.y + Math.sin(a) * r })
+    }
+  }
+  private countCaptured() {
+    return this.crystals.filter(c => c.hp > 0 && distance(this, c) <= this.stats.captureRadius).length
+  }
+  private pull(c: Crystal, center: Point, radius: number, strength: number, orbit: number) {
+    const dx = c.x - center.x, dy = c.y - center.y
+    const dist = Math.max(0.01, Math.hypot(dx, dy))
+    if (dist > radius) return
+    const nx = dx / dist, ny = dy / dist
+    const radial = c.vx * nx + c.vy * ny
+    const tangential = -c.vx * ny + c.vy * nx
+    const speed = Math.min(dist / orbit, 1) * 124 * this.stats.swirl
+    const inward = ((dist - orbit) * 24 + radial * 8) * strength + tangential * tangential / dist
+    const swirl = (speed - tangential) * 5 * strength
+    c.vx += (-nx * inward - ny * swirl) * DT
+    c.vy += (-ny * inward + nx * swirl) * DT
+  }
+  private moveCrystals() {
+    const radius = this.stats.captureRadius
+    this.capturedCount = 0
+    for (const c of this.crystals) {
+      if (c.hp <= 0) continue
+      const d = distance(this, c)
+      const captured = d <= radius
+      if (captured) this.capturedCount++
+      if (this.charging || this.nova) {
+        const horizon = this.nova ? 7 : this.eventHorizonR + 16 + (c.id % 5) * 6
+        const range = this.feverTime ? this.width + this.height : radius
+        this.pull(c, this.nova ?? this, range, this.stats.gravity * this.fever() * (this.nova ? 3.8 : 1), horizon)
+        for (const b of this.binaries) this.pull(c, b, radius * 0.46, this.stats.gravity * 0.65, 22)
+        if (this.charging && captured && this.stats.sawDps) {
+          this.hit(c, this.stats.sawDps * DT * this.fever(), 1)
+          if (this.stats.lightningJumps && this.nextArc <= 0) this.lightning(c, 1)
+        }
+      }
+      for (const w of this.wells) {
+        if (distance(w, c) < radius * 0.60) {
+          this.pull(c, w, radius * 0.60, 1.4, 13)
+          this.hit(c, this.stats.collapseDamage * DT, 1)
+        }
+      }
+      const trace = c.type === 'comet' || ((this.charging || this.implosion > 0) && captured)
+      if (this.frame % 2 === 0) {
+        if (trace) c.trail.push({ x: c.x, y: c.y })
+        if (!trace || c.trail.length > 9) c.trail.shift()
+      }
+      if (c.type !== 'comet') {
+        c.vx *= trace ? 0.997 : 0.988
+        c.vy *= trace ? 0.997 : 0.988
+        if (!trace) { c.vx += Math.cos(c.angle) * 0.055; c.vy += Math.sin(c.angle) * 0.055 }
+      }
+      c.x += c.vx * DT; c.y += c.vy * DT
+      c.angle += c.spin * DT + (trace ? 2 * DT : 0)
+      c.flash = Math.max(0, c.flash - DT)
+      if (c.type === 'comet') {
+        if (c.x < -45 || c.x > this.width + 45 || c.y < -45 || c.y > this.height + 45) c.hp = 0
+      } else {
+        if ((c.x < c.radius && c.vx < 0) || (c.x > this.width - c.radius && c.vx > 0)) c.vx *= -0.8
+        if ((c.y < c.radius && c.vy < 0) || (c.y > this.height - c.radius && c.vy > 0)) c.vy *= -0.8
+        c.x = clamp(c.x, c.radius, this.width - c.radius); c.y = clamp(c.y, c.radius, this.height - c.radius)
+      }
+    }
+  }
+  private burst(n: Nova) {
+    this.nova = null; this.implosion = 0; this.autoCooldown = 0.24
+    const radius = this.stats.captureRadius * (1.22 + Math.min(n.count, 30) * 0.032)
+    const damage = this.stats.collapseDamage * (1 + n.count * 0.12)
+    const combo = comboFor(n.count, this.stats)
+    this.lastCombo = combo; this.maxCombo = Math.max(this.maxCombo, combo)
+    this.signal('collapse', combo)
+    this.shake = Math.min(12, 2.2 + n.count * 0.55)
+    if (n.count >= 5) this.hitstop = Math.min(0.042, 0.025 + (n.count - 5) * 0.002)
+    this.wave(n, radius, '#FFBE4F')
+    if (this.stats.lightningJumps) this.lightning(n, combo)
+    if (this.stats.supernovaRays && n.count >= 8) this.rays(n, combo)
+    this.area(n, radius, damage, combo)
+    for (const b of this.binaries) { this.wave(b, radius * 0.5, '#38E8FF'); this.area(b, radius * 0.5, damage * 0.65, combo) }
+    if (this.stats.doubleRingRatio) this.detonations.push({ ...n, radius: radius * 1.25, damage: damage * this.stats.doubleRingRatio, combo, delay: 0.22, volatile: false })
+    if (this.stats.aftershockDuration) {
+      if (this.wells.length >= 20) this.wells.shift()
+      this.wells.push({ ...n, life: this.stats.aftershockDuration, maxLife: this.stats.aftershockDuration })
+    }
+    for (let i = 0; i < this.stats.shrapnelCount && this.projectiles.length < 120; i++) {
+      const a = this.elapsed + i * TAU / this.stats.shrapnelCount
+      this.projectiles.push({ x: n.x, y: n.y, vx: Math.cos(a) * 590, vy: Math.sin(a) * 590, life: 0.95, hit: new Set() })
+    }
+    if (n.count >= 2) {
+      if (this.texts.length >= 8) this.texts.shift()
+      this.texts.push({ x: n.x, y: n.y - 56, text: 'COLLAPSE ×' + combo.toFixed(1), color: '#FFD15C', life: 0.86 })
+    }
+  }
+  private rays(origin: Point, combo: number) {
+    for (let i = 0; i < this.stats.supernovaRays; i++) {
+      const angle = this.elapsed * 1.35 + i * TAU / this.stats.supernovaRays
+      const ux = Math.cos(angle), uy = Math.sin(angle), len = this.width + this.height
+      this.arc(origin, { x: origin.x + ux * len, y: origin.y + uy * len }, true)
+      for (const c of this.crystals) {
+        const dx = c.x - origin.x, dy = c.y - origin.y
+        if (dx * ux + dy * uy >= 0 && Math.abs(dx * uy - dy * ux) <= 13 + c.radius) this.hit(c, c.maxHp, combo)
+      }
+    }
+  }
+  private area(p: Point, radius: number, damage: number, combo: number) {
+    for (const c of this.crystals) if (distance(c, p) <= radius) this.hit(c, damage, combo)
+  }
+  private fever() { return this.feverTime > 0 ? this.stats.feverMultiplier : 1 }
+  private hit(c: Crystal, amount: number, combo: number) {
+    if (c.hp <= 0) return
+    c.hp -= amount; c.flash = 0.07
+    if (c.hp > 0) return
+    this.kills++
+    const rule = RULES[c.type]
+    const multiplier = this.stats.dustMultiplier * this.fever() * (1 + (this.bankedCores + this.cores) * this.stats.darkAmp)
+    const dust = Math.max(1, Math.round(rule.dust * combo * multiplier * (c.vulnerable ? 1.6 : 1) * (1 + this.overdrive * 0.12)))
+    const cores = c.type === 'comet' ? Math.min(3, 1 + Math.floor(this.rng() * 2.05 + Math.max(0, this.stats.cometLevel - 1) * 0.45)) : 0
+    this.scatter(c, dust, cores)
+    this.signal('shatter', this.kills)
+    if (c.type === 'comet') { this.signal('comet', cores); this.shake = Math.max(this.shake, 10) }
+    if (c.type === 'volatile') {
+      const power = 1 + (this.stats.volatileLevel - 1) * 0.25
+      this.detonations.push({ x: c.x, y: c.y, radius: 165 * power, damage: 45 * power, combo, delay: 0.075, volatile: true })
+    }
+    if (this.kills % 40 === 0 && this.stats.feverMultiplier > 1) this.feverTime = 4
+  }
+  private scatter(c: Crystal, dust: number, cores: number) {
+    const color = RULES[c.type].color
+    const count = c.type === 'gold' ? 3 + this.stats.goldLevel : c.type === 'comet' ? 3 : 1
+    for (let i = 0; i < count; i++) {
+      const a = this.rng() * TAU, speed = 45 + this.rng() * 90
+      const share = Math.floor(dust / count) + Number(i < dust % count)
+      if (this.orbs.length >= 140) {
+        const last = this.orbs[this.orbs.length - 1]
+        last.dust += share; last.cores += i === 0 ? cores : 0
+      } else this.orbs.push({ x: c.x, y: c.y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+        dust: share, cores: i === 0 ? cores : 0, age: 0, color })
+    }
+    for (let i = 0; i < 9 && this.particles.length < 450; i++) {
+      const a = this.rng() * TAU, v = 20 + this.rng() * 160, life = 0.3 + this.rng() * 0.6
+      this.particles.push({ x: c.x, y: c.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, angle: a,
+        size: 1.3 + this.rng() * 3.5, life, maxLife: life, color })
+    }
+  }
+  private credit(orb: LootOrb) { this.dust += orb.dust; this.cores += orb.cores; this.signal('collect', orb.dust) }
+  private collect(dt: number, force: boolean) {
+    let kept = 0
+    for (const o of this.orbs) {
+      o.age += dt
+      const dx = 85 - o.x, dy = 46 - o.y, dist = Math.hypot(dx, dy)
+      if (force || o.age > Math.max(0.11, 0.34 - this.stats.magnetLevel * 0.045)) {
+        const speed = (force ? 13 : 3.3 + this.stats.magnetLevel * 1.2) * (1 + Math.min(1.1, o.age * 0.6))
+        const m = Math.min(0.8, speed * dt), bend = force ? 0 : Math.exp(-o.age * 2) * 0.32
+        o.x += (dx - dy * bend) * m; o.y += (dy + dx * bend) * m
+      } else {
+        o.x += o.vx * dt; o.y += o.vy * dt; o.vx *= 0.93; o.vy *= 0.93
+      }
+      if (dist < 9 || o.age > 3) this.credit(o)
+      else this.orbs[kept++] = o
+    }
+    this.orbs.length = kept
+  }
+  private wave(p: Point, maxRadius: number, color: string) {
+    if (this.shockwaves.length >= 35) this.shockwaves.shift()
+    this.shockwaves.push({ x: p.x, y: p.y, life: 0.55, maxLife: 0.55, radius: 2, maxRadius, color })
+  }
+  private arc(a: Point, b: Point, beam = false, color = '#38E8FF') {
+    if (this.arcs.length >= 40) this.arcs.shift()
+    const life = beam ? 0.28 : 0.18
+    this.arcs.push({ from: { x: a.x, y: a.y }, to: { x: b.x, y: b.y }, life, maxLife: life, color, beam })
+  }
+  private lightning(origin: Point, combo: number) {
+    let from = origin, jumps = this.stats.lightningJumps
+    const visited = new Set<Crystal>()
+    if ('hp' in origin) visited.add(origin as Crystal)
+    let overloaded = false
+    for (let i = 0; i < jumps; i++) {
+      let nearest: Crystal | undefined, range = this.stats.captureRadius * 1.32
+      for (const c of this.crystals) {
+        if (c.hp <= 0 || visited.has(c)) continue
+        const d = distance(c, from)
+        if (d <= range) { nearest = c; range = d }
+      }
+      if (!nearest) break
+      visited.add(nearest); this.arc(from, nearest)
+      if (this.stats.arcOverloadChance && this.rng() < this.stats.arcOverloadChance) {
+        nearest.vulnerable = true
+        if (!overloaded) { jumps += 2; overloaded = true }
+      }
+      this.hit(nearest, this.stats.collapseDamage * 0.62, combo)
+      from = nearest
+    }
+    this.nextArc = 0.54 / this.fever()
+  }
+  private applySecondary() {
+    const ready: Detonation[] = []
+    this.detonations = this.detonations.filter(b => {
+      b.delay -= DT
+      if (b.delay > 1e-8) return true
+      ready.push(b); return false
+    })
+    for (const b of ready) {
+      this.wave(b, b.radius, b.volatile ? '#FF4668' : '#FFD15C')
+      this.area(b, b.radius, b.damage, b.combo)
+      if (b.volatile && this.stats.chainFeastChance && this.rng() < this.stats.chainFeastChance) {
+        const a = this.rng() * TAU
+        const x = clamp(b.x + Math.cos(a) * 55, 12, this.width - 12)
+        const y = clamp(b.y + Math.sin(a) * 55, 12, this.height - 12)
+        const shard = this.spawnCrystal('volatile', x, y)
+        if (shard) shard.hp *= 0.35
+      }
+    }
+  }
+  private moveProjectiles() {
+    for (const p of this.projectiles) {
+      p.life -= DT; p.x += p.vx * DT; p.y += p.vy * DT
+      for (const c of this.crystals) if (c.hp > 0 && !p.hit.has(c.id) && distance(p, c) < c.radius + 9) {
+        p.hit.add(c.id); this.hit(c, this.stats.collapseDamage, 1)
+      }
+    }
+    removeExpired(this.projectiles)
+  }
+  private flySatellites() {
+    for (const s of this.satellites) {
+      s.angle += DT * 1.4; s.cooldown -= DT
+      let best: Crystal | undefined, score = -Infinity
+      for (const c of this.crystals) if (c.hp > 0) {
+        const v = (c.type === 'comet' ? 1500 : RULES[c.type].dust * 18) - distance(c, s)
+        if (v > score) { score = v; best = c }
+      }
+      const target = best ?? this
+      const dx = target.x + Math.cos(s.angle) * 20 - s.x, dy = target.y + Math.sin(s.angle) * 20 - s.y
+      const factor = Math.min(1, 245 * DT / Math.max(1, Math.hypot(dx, dy)))
+      s.x += dx * factor; s.y += dy * factor
+      if (best && distance(s, best) < 110 && s.cooldown <= 0) {
+        this.arc(s, best, false, '#FFBE4F')
+        this.hit(best, this.stats.collapseDamage * 0.72 * (distance(s, best) < 30 ? 1.5 : 1), 1)
+        s.cooldown = 0.72 / this.fever()
+      }
+    }
+  }
+  private cometPeriod() { return [Infinity, 17, 12, 8][this.stats.cometLevel] ?? Infinity }
+  private replenish() {
+    this.spawnCredit += DT * 1.10 * this.stats.spawnRate * this.stats.density * (1 + Math.min(4, this.overdrive * 0.10))
+    if (this.crystals.length >= this.crystalLimit) this.spawnCredit = Math.min(1, this.spawnCredit)
+    while (this.spawnCredit >= 1 && this.crystals.length < this.crystalLimit) { this.spawnCredit--; this.spawnCrystal() }
+    if (this.elapsed >= this.nextComet) {
+      const fromLeft = this.rng() < 0.5, fromTop = this.rng() < 0.5
+      const y = this.height * (fromTop ? 0.20 : 0.80)
+      this.warnings.push({ x: fromLeft ? 18 : this.width - 18, y, vx: (fromLeft ? 1 : -1) * this.width * 0.16,
+        vy: (fromTop ? 1 : -1) * this.height * 0.088, life: 0.65 })
+      this.nextComet += this.cometPeriod()
+    }
+    for (const w of this.warnings) {
+      w.life -= DT
+      if (w.life <= 0) {
+        if (this.crystals.length >= 180) this.crystals.splice(this.crystals.findIndex(c => c.type === 'cyan'), 1)
+        const c = this.spawnCrystal('comet', w.x, w.y)
+        if (c) { c.vx = w.vx; c.vy = w.vy }
+      }
+    }
+    removeExpired(this.warnings)
+  }
+  private animate(dt: number) {
+    this.shake *= Math.exp(-dt * 13)
+    for (const p of this.particles) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.angle += dt * 3; p.vx *= 0.97; p.vy *= 0.97 }
+    for (const w of this.shockwaves) { w.life -= dt; w.radius = w.maxRadius * (1 - Math.pow(Math.max(0, w.life / w.maxLife), 2.5)) }
+    for (const arc of this.arcs) arc.life -= dt
+    for (const w of this.wells) w.life -= dt
+    for (const t of this.texts) { t.life -= dt; t.y -= dt * 18 }
+    removeExpired(this.particles); removeExpired(this.shockwaves); removeExpired(this.arcs)
+    removeExpired(this.wells); removeExpired(this.texts)
+  }
+}
