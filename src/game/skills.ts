@@ -1,4 +1,5 @@
 import type { Levels, PlayerStats, SaveData, SkillBranch, SkillNodeDef } from './types'
+import { LORE } from './lore'
 
 export const volatileChance = (level: number) => level > 0 ? .07 + .025 * level : 0
 export const goldChance = (level: number) => level > 0 ? .07 + .026 * level : 0
@@ -33,7 +34,7 @@ function node(
   x: number, y: number, maxLevel: number, baseDust: number, factor: number,
   effect: SkillNodeDef['effect'], baseCores = 0,
 ): SkillNodeDef {
-  return { branch, id, name, english, parents, x, y, maxLevel, baseDust, factor, effect, baseCores }
+  return { branch, id, name, english, flavor: LORE.flavors[id], parents, x, y, maxLevel, baseDust, factor, effect, baseCores }
 }
 const pct = (n: number) => Math.round(n * 100) + '%'
 export const SKILLS: SkillNodeDef[] = [

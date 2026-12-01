@@ -1,9 +1,11 @@
 import { SKILLS, canPurchaseSkill, getNodeCost, getVisibleNodes, isUnlocked } from '../game/skills'
 import type { SaveData, SkillBranch, SkillNodeDef } from '../game/types'
+import { selectTier } from '../game/archive'
+import { overdriveBonuses } from '../game/simulation'
 import { icon } from './icons'
 import './tree.css'
 
-type TreeActions = { onPurchase: (id: string) => boolean; onLaunch: () => void }
+type TreeActions = { onPurchase: (id: string) => boolean; onLaunch: () => void; onTierChange?: (tier:number)=>void }
 const sectors: Record<SkillBranch, string> = {
   core: '源点', gravity: '引力奇点', weapon: '吸积武装', ecology: '星域生态', automation: '自动收割',
 }
@@ -90,6 +92,10 @@ export class SkillTreeView {
     host.hidden = true
     host.innerHTML = `<header class="atlas-head">
       <div class="atlas-heading">${icon('orbit',32)}<h1>技能星图</h1><span>Stellar atlas</span></div>
+      <div class="atlas-tier" hidden><div class="tier-stepper"><span>无尽层级</span>
+      <button type="button" data-map="tier-down" aria-label="降低无尽层级">−</button>
+      <label>T<input type="number" min="1" step="1" inputmode="numeric" data-map="tier" aria-label="选择无尽层级"></label>
+      <button type="button" data-map="tier-up" aria-label="提高无尽层级">+</button></div><small data-tier-bonus></small></div>
       <div class="atlas-bank"></div></header>
       <div class="atlas-body"><div class="atlas-field">
       <svg class="atlas-map" aria-label="技能节点星图"><g class="atlas-world">${marks}<g class="atlas-edges"></g><g class="atlas-nodes"></g></g></svg>
@@ -156,7 +162,15 @@ export class SkillTreeView {
       if (act === 'center') this.center()
       if (act === 'in') this.zoom(this.scale * 1.25)
       if (act === 'out') this.zoom(this.scale / 1.25)
+      if ((act === 'tier-up' || act === 'tier-down') && this.save?.endless) {
+        this.setTier(this.save.selectedTier + (act === 'tier-up' ? 1 : -1))
+      }
       if (act === 'launch') this.actions.onLaunch()
+    })
+    const input = host.querySelector<HTMLInputElement>('[data-map=tier]')!
+    input.addEventListener('change',()=>this.setTier(input.valueAsNumber))
+    input.addEventListener('keydown',e=>{
+      if(e.key==='Enter'){ e.preventDefault();input.blur() }
     })
     this.map.addEventListener('keydown', e => {
       const id = (e.target as Element).closest<SVGGElement>('[data-node]')?.dataset.node
@@ -225,6 +239,7 @@ export class SkillTreeView {
 
   refresh(save:SaveData) {
     this.save=save
+    this.showTier()
     const visible=new Set(getVisibleNodes(save.levels).map(n=>n.id))
     this.host.querySelector<HTMLButtonElement>('[data-map=capstone]')!.hidden = !visible.has('capstone_big_crunch') || save.endless
     const lit = SKILLS.filter(n=>(save.levels[n.id]||0)>0).length
@@ -275,6 +290,27 @@ export class SkillTreeView {
       el.querySelector('.atlas-level')!.textContent = full ? 'MAX' : `LV. ${level} / ${n.maxLevel}`
     }
     this.details()
+  }
+  private setTier(value:number) {
+    if(!this.save?.endless) return
+    const before=this.save.selectedTier
+    selectTier(this.save,value)
+    this.showTier()
+    if(this.save.selectedTier!==before)this.actions.onTierChange?.(this.save.selectedTier)
+  }
+  private showTier() {
+    const save=this.save!
+    this.host.classList.toggle('has-tier',save.endless)
+    this.host.querySelector<HTMLElement>('.atlas-tier')!.hidden=!save.endless
+    if(!save.endless)return
+    const input=this.host.querySelector<HTMLInputElement>('[data-map=tier]')!
+    input.value=String(save.selectedTier)
+    input.max=String(save.highestTier)
+    input.style.width=Math.min(17,Math.max(2,input.value.length))+'ch'
+    this.host.querySelector<HTMLButtonElement>('[data-map=tier-down]')!.disabled=save.selectedTier<=1
+    this.host.querySelector<HTMLButtonElement>('[data-map=tier-up]')!.disabled=save.selectedTier>=save.highestTier
+    const {hpMultiplier,dustMultiplier}=overdriveBonuses(save.selectedTier)
+    this.host.querySelector('[data-tier-bonus]')!.textContent=`耐久 +${Math.round((hpMultiplier-1)*100)}% · 产出 +${Math.round((dustMultiplier-1)*100)}%`
   }
   private buy(): boolean {
     const id = this.selected
@@ -334,6 +370,7 @@ export class SkillTreeView {
       ${diagram(n)}<div class="atlas-node-title"><h2>${n.name}</h2><span>${n.english}</span></div>
       <div class="atlas-pips" aria-hidden="true">${Array.from({length:n.maxLevel},(_,i)=>`<i class="${i<level?'on':''}"></i>`).join('')}</div>
       <p class="atlas-effect">${n.effect(Math.min(n.maxLevel,level+1))}</p>
+      <p class="atlas-flavor">${n.flavor}</p>
       ${requirement && !full?`<p class="atlas-req">${requirement}</p>`:''}`
     const price=this.inspector.querySelector<HTMLElement>('.atlas-price')!
     price.hidden=full

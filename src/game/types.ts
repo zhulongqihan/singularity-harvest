@@ -7,6 +7,7 @@ export interface SkillNodeDef {
   id: string
   name: string
   english: string
+  flavor: string
   branch: SkillBranch
   parents: string[]
   requiredParents?: number
@@ -59,7 +60,7 @@ export interface RunSummary {
 }
 
 export interface SaveData {
-  version: 1
+  version: 2
   levels: Levels
   dust: number
   cores: number
@@ -72,5 +73,12 @@ export interface SaveData {
   endless: boolean
   muted: boolean
   volume: number
+  ambience: boolean
+  highestTier: number
+  selectedTier: number
+  archiveIds: string[]
+  readArchive: string[]
+  medalIds: string[]
+  observations: import('./entities').RunObservations
 }
 

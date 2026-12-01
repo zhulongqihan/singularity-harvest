@@ -77,7 +77,7 @@ describe('versioned storage', () => {
   it('keeps the M1 ending and resources without inventing a prior run record', () => {
     const legacy={version:1,runs:12,levels:{core_wake:3,eco_chain_feast:1,capstone_big_crunch:1},dust:570,cores:3,endless:true}
     vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify(legacy)})
-    expect(loadSave()).toMatchObject({...legacy,bestRunDust:0})
+    expect(loadSave()).toMatchObject({...legacy,version:2,bestRunDust:0})
   })
   it('restores the M2 personal stardust record', () => {
     vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify({...defaultSave(),bestRunDust:982})})
