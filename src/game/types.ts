@@ -9,7 +9,7 @@ export interface SkillNodeDef {
   english: string
   branch: SkillBranch
   parents: string[]
-  anyParent?: boolean
+  requiredParents?: number
   maxLevel: number
   baseDust: number
   baseCores: number
@@ -66,6 +66,7 @@ export interface SaveData {
   totalKills: number
   totalTime: number
   bestCombo: number
+  bestRunDust: number
   runs: number
   overdriveRuns: number
   endless: boolean

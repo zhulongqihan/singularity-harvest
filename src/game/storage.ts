@@ -5,7 +5,7 @@ export const SAVE_KEY = 'singularity-harvest:v1'
 
 export function defaultSave(): SaveData {
   return { version: 1, levels: { core_wake: 1 }, dust: 0, cores: 0, totalKills: 0, totalTime: 0,
-    bestCombo: 1, runs: 0, overdriveRuns: 0, endless: false, muted: false, volume: .45 }
+    bestCombo: 1, bestRunDust: 0, runs: 0, overdriveRuns: 0, endless: false, muted: false, volume: .45 }
 }
 
 const safeNumber = (value: unknown, fallback: number, max = Number.MAX_SAFE_INTEGER) =>
@@ -18,7 +18,7 @@ export function loadSave(): SaveData {
     if (!raw) return save
     const data = JSON.parse(raw)
     if (!data || typeof data !== 'object' || data.version !== 1) return save
-    for (const key of ['dust', 'cores', 'totalKills', 'runs', 'overdriveRuns'] as const) {
+    for (const key of ['dust', 'cores', 'totalKills', 'runs', 'overdriveRuns', 'bestRunDust'] as const) {
       save[key] = Math.floor(safeNumber(data[key], save[key]))
     }
     for (const key of ['totalTime', 'bestCombo'] as const) save[key] = safeNumber(data[key], save[key])
@@ -28,6 +28,7 @@ export function loadSave(): SaveData {
         if (level > 0) save.levels[node.id] = level
       }
     }
+    if (data.endless === true) save.levels.capstone_big_crunch = 1
     save.endless = (save.levels.capstone_big_crunch || 0) > 0
     save.muted = data.muted === true
     save.volume = safeNumber(data.volume, save.volume, 1)

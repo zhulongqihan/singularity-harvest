@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
 import { Simulation, seededRandom } from '../src/game/simulation'
-import { SKILLS, computePlayerStats, getNodeCost, purchaseSkill } from '../src/game/skills'
+import { SKILLS, computePlayerStats, getNodeCost, isUnlocked, purchaseSkill } from '../src/game/skills'
 import { defaultSave } from '../src/game/storage'
 import type { Levels } from '../src/game/types'
 
 // A novice sweeps across the field with a two-second charge/release rhythm.
 // Visible comets become the priority after the player learns the ecology branch.
-function play(levels: Levels, seed: number, cores = 0) {
-  const s = new Simulation(computePlayerStats(levels), 1280, 720, seededRandom(seed), cores)
+function play(levels: Levels, seed: number, cores = 0, runNumber = 1) {
+  const s = new Simulation(computePlayerStats(levels), 1280, 720, seededRandom(seed), cores, 0, runNumber)
   for (let frame = 0; s.phase !== 'done'; frame++) {
     const a = frame / 60
     const comet = s.crystals.find(c => c.type === 'comet')
@@ -44,11 +44,11 @@ it.each([7, 42, 91])('paces broad exploration with earned comet cores (seed %i)'
   // Spend on two starter upgrades, then up to four affordable upgrades per visit.
   // Once a capstone path opens, the pilot banks currency for the ending.
   while (!save.endless && runs < 40) {
-    const result = play(save.levels, seed + runs, save.cores)
+    const result = play(save.levels, seed + runs, save.cores, runs + 1)
     save.dust += result.dust; save.cores += result.cores
     activeSeconds += result.duration; runs++
     const ending = SKILLS.find(n => n.id === 'capstone_big_crunch')!
-    if (ending.parents.some(id => save.levels[id])) {
+    if (isUnlocked(ending, save.levels)) {
       purchaseSkill(save, ending.id)
       continue
     }
@@ -61,6 +61,26 @@ it.each([7, 42, 91])('paces broad exploration with earned comet cores (seed %i)'
   const secondsWithChart = activeSeconds + runs * 10
   console.info('Campaign pilot', { seed, runs, activeSeconds: Math.round(activeSeconds), secondsWithChart: Math.round(secondsWithChart) })
   expect(save.endless).toBe(true)
-  expect(secondsWithChart).toBeGreaterThanOrEqual(600)
-  expect(secondsWithChart).toBeLessThanOrEqual(900)
+  expect(secondsWithChart).toBeGreaterThanOrEqual(660)
+  expect(secondsWithChart).toBeLessThanOrEqual(960)
+})
+
+it.each([7, 42, 91])('measures a focused ecology and gravity rush with earned currency (seed %i)', seed => {
+  const save = defaultSave()
+  const route = ['eco_time', 'eco_density', 'eco_volatile', 'eco_gold', 'eco_comet', 'core_wake',
+    'auto_magnet', 'auto_drone', 'eco_chain_feast', 'grav_horizon', 'grav_vortex', 'grav_well_mult',
+    'grav_auto_nova', 'grav_aftershock', 'grav_binary', 'capstone_big_crunch']
+  let runs = 0, active = 0
+  while (!save.endless && runs < 40) {
+    const result = play(save.levels, seed + runs, save.cores, runs + 1)
+    save.cores += result.cores; save.dust += result.dust
+    runs++; active += result.duration
+    for (const id of route) {
+      if ((save.levels[id] ?? 0) < (id === 'core_wake' ? 2 : 1)) purchaseSkill(save, id)
+    }
+  }
+  console.info('Ecology rush', { seed, runs, active: Math.round(active), secondsWithChart: Math.round(active + runs * 10) })
+  expect(save.endless).toBe(true)
+  expect(save.levels.eco_chain_feast).toBe(1)
+  expect(save.levels.grav_binary).toBe(1)
 })

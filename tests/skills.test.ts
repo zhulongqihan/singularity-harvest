@@ -48,21 +48,41 @@ describe('skill chart', () => {
     expect(save.dust).toBe(0)
     expect(purchaseSkill(save, 'grav_horizon')).toBe(false)
     expect(save.levels.grav_horizon).toBe(1)
-    save.dust = 4500
-    save.cores = 10
-    expect(purchaseSkill(save, 'capstone_big_crunch')).toBe(false)
-    save.levels.eco_chain_feast = 1
-    expect(purchaseSkill(save, 'capstone_big_crunch')).toBe(true)
-    expect(save.endless).toBe(true)
-    expect(save.cores).toBe(0)
-    save.dust = 4500
-    save.cores = 10
-    expect(purchaseSkill(save, 'capstone_big_crunch')).toBe(false)
+  })
+  it('requires any two distinct top branches plus 6,000 dust and 12 cores for the finale', () => {
+    const ending = SKILLS.find(n => n.id === 'capstone_big_crunch')!
+    expect(getNodeCost(ending, 0)).toEqual({dust:6000,cores:12})
+    for (const first of ending.parents) {
+      const save = defaultSave()
+      save.dust = 6000
+      save.cores = 12
+      save.levels[first] = 2
+      expect(isUnlocked(ending,save.levels)).toBe(false)
+      expect(purchaseSkill(save,ending.id)).toBe(false)
+      for (const second of ending.parents.filter(id=>id!==first)) {
+        const pair = {...save, levels:{...save.levels,[second]:1}}
+        expect(isUnlocked(ending,pair.levels)).toBe(true)
+        expect(purchaseSkill({...pair,dust:5999},ending.id)).toBe(false)
+        expect(purchaseSkill({...pair,cores:11},ending.id)).toBe(false)
+        expect(purchaseSkill(pair,ending.id)).toBe(true)
+        expect(pair).toMatchObject({dust:0,cores:0,endless:true})
+        expect(purchaseSkill({...pair,dust:6000,cores:12},ending.id)).toBe(false)
+      }
+    }
   })
 })
 
 describe('versioned storage', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('keeps the M1 ending and resources without inventing a prior run record', () => {
+    const legacy={version:1,runs:12,levels:{core_wake:3,eco_chain_feast:1,capstone_big_crunch:1},dust:570,cores:3,endless:true}
+    vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify(legacy)})
+    expect(loadSave()).toMatchObject({...legacy,bestRunDust:0})
+  })
+  it('restores the M2 personal stardust record', () => {
+    vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify({...defaultSave(),bestRunDust:982})})
+    expect(loadSave().bestRunDust).toBe(982)
+  })
   it('recovers from a malformed or future-version save', () => {
     const getItem = vi.fn().mockReturnValueOnce('{').mockReturnValueOnce('{"version":5}')
     vi.stubGlobal('localStorage', { getItem })

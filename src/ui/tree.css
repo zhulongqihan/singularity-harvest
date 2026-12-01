@@ -50,6 +50,21 @@
 .atlas-halo { fill:currentColor; opacity:.045 }
 .atlas-node.selected .atlas-rim, .atlas-node:hover .atlas-rim, .atlas-node:focus .atlas-rim { stroke-dasharray:38 6; opacity:1; stroke-width:1.8 }
 .atlas-node.selected .atlas-halo { opacity:.1 }
+.atlas-node>*:not(rect), .atlas-order button>* { pointer-events:none }
+.atlas-info { display:contents }
+.atlas-ready-ring, .atlas-ready-dot { visibility:hidden }
+.affordable .atlas-ready-ring { visibility:visible; fill:none; stroke:#8be8e9; stroke-width:1.4; animation:atlas-breathe 2.2s ease-in-out infinite alternate }
+.affordable .atlas-ready-dot { visibility:visible; fill:#ffda91; stroke:#fff0c7; stroke-width:.8; filter:drop-shadow(0 0 2.5px #ffc06e) }
+.atlas-node.maxed .atlas-rim { fill:none; stroke:#f5c77f; stroke-width:2.8; stroke-dasharray:none; opacity:1 }
+.atlas-node.maxed .atlas-level { fill:#ffdd9f; font-weight:700 }
+.atlas-ripple { fill:none; stroke:#ffd28a; pointer-events:none; animation:atlas-purchase 420ms cubic-bezier(.16,.7,.28,1) forwards }
+@keyframes atlas-breathe { from {opacity:.34;stroke:#91eae7} to {opacity:.94;stroke:#e2c38b} }
+@keyframes atlas-purchase { from {r:24px;stroke-width:3;opacity:.96} to {r:57px;stroke-width:.8;opacity:0} }
+@media(prefers-reduced-motion:reduce) {
+  .affordable .atlas-ready-ring {animation:none;opacity:.78}
+  .atlas-ripple {animation-name:atlas-purchase-quiet}
+  @keyframes atlas-purchase-quiet { from {r:32px;opacity:.8} to {r:32px;opacity:0} }
+}
 .atlas-label, .atlas-level { paint-order: stroke; stroke: #0a1822; stroke-width:4px; stroke-linejoin:round }
 .atlas-label { fill:#dce8ea; font-size:var(--atlas-label-size,13px); font-weight:500; letter-spacing:.7px }
 .atlas-level { fill:#9ab2bd; font:var(--atlas-level-size,8.5px) Consolas,monospace; letter-spacing:1.35px }
@@ -59,6 +74,8 @@
 .atlas-nav button { display:grid; place-items:center; width:34px; height:32px; background:transparent; border:none; font-size:20px; line-height:1 }
 .atlas-nav button svg { height:24px; width:24px }
 .atlas-nav button+button { border-left:1px solid var(--atlas-rule) }
+.atlas-nav output { display:grid; place-items:center; min-width:45px; padding:0 7px; border-left:1px solid var(--atlas-rule); font:11px Consolas,monospace; color:#b4c9d0 }
+.atlas-legend .ready-key i {background:var(--atlas-gold);border-color:var(--atlas-cyan);border-radius:100%;box-shadow:0 0 4px #92dbc9}
 .atlas button:hover:enabled { filter:brightness(1.13) }
 .atlas-nav button:hover { background:#23404a }
 .atlas-legend { left:24px; gap:15px; color:#adbec6; font-size:11px }

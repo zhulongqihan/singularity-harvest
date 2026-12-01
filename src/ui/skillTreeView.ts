@@ -1,4 +1,4 @@
-import { SKILLS, getNodeCost, getVisibleNodes, isUnlocked } from '../game/skills'
+import { SKILLS, canPurchaseSkill, getNodeCost, getVisibleNodes, isUnlocked } from '../game/skills'
 import type { SaveData, SkillBranch, SkillNodeDef } from '../game/types'
 import { icon } from './icons'
 import './tree.css'
@@ -49,7 +49,7 @@ function diagram(node: SkillNodeDef) {
     </g></svg>`
 }
 function edgePath(parent: SkillNodeDef, child: SkillNodeDef) {
-  if (child.anyParent) {
+  if (child.requiredParents) {
     if (parent.branch === 'weapon') return `M${parent.x} ${parent.y}H760V-620H-900V0H${child.x}`
     return `M${parent.x} ${parent.y}H${child.x}V0`
   }
@@ -77,10 +77,13 @@ export class SkillTreeView {
   private panY = 0
   private initial = {x:0, y:0, px:0, py:0, id:-1}
   private dragged = false
+  private centerFrame = 0
+  private purchasedOnFirstClick = false
   private map: SVGSVGElement
   private world: SVGGElement
   private inspector: HTMLElement
   private tip: HTMLElement
+  private scaleLabel: HTMLOutputElement
 
   constructor(private host: HTMLElement, private actions: TreeActions) {
     host.classList.add('atlas')
@@ -89,22 +92,24 @@ export class SkillTreeView {
       <div class="atlas-heading">${icon('orbit',32)}<h1>技能星图</h1><span>Stellar atlas</span></div>
       <div class="atlas-bank"></div></header>
       <div class="atlas-body"><div class="atlas-field">
-      <svg class="atlas-map" aria-label="技能节点星图"><g class="atlas-world"></g></svg>
-      <div class="atlas-legend"><span><i></i>已点亮</span><span><i></i>可观测</span><span><i></i>迷雾</span></div>
+      <svg class="atlas-map" aria-label="技能节点星图"><g class="atlas-world">${marks}<g class="atlas-edges"></g><g class="atlas-nodes"></g></g></svg>
+      <div class="atlas-legend"><span><i></i>已点亮</span><span class="ready-key"><i></i>可升级</span><span><i></i>迷雾</span></div>
       <button type="button" class="atlas-locate" data-map="capstone" hidden>定位宇宙大坍缩 ${icon('arrow',14)}</button><div class="atlas-nav"><button type="button" data-map="out" aria-label="缩小星图">−</button>
       <button type="button" data-map="center" aria-label="居中星图 (R)">${svg('<circle r="8"/><path d="M0-15v5m0 20v5M-15 0h5m20 0h5"/>')}</button>
-      <button type="button" data-map="in" aria-label="放大星图">+</button></div>
+      <button type="button" data-map="in" aria-label="放大星图">+</button><output data-map="scale" aria-label="缩放比例"></output></div>
       <div class="atlas-tip" role="tooltip" hidden></div></div>
       <aside class="atlas-inspector" aria-label="技能详情"></aside></div>
       <footer class="atlas-foot"><div><span class="atlas-count"></span><small>节点已点亮</small></div>
-      <span class="atlas-help">拖拽平移 <i></i> 滚轮缩放 <i></i> R 居中</span>
+      <span class="atlas-help">再次点击节点升级 <i></i> 拖拽平移 <i></i> 滚轮缩放 <i></i> R 居中</span>
       <button type="button" class="atlas-launch" data-map="launch">再次跃迁 ${icon('arrow')}</button></footer>`
     this.map = host.querySelector('.atlas-map')!
     this.world = host.querySelector('.atlas-world')!
     this.inspector = host.querySelector('.atlas-inspector')!
     this.tip = host.querySelector('.atlas-tip')!
+    this.scaleLabel = host.querySelector('[data-map=scale]')!
     this.map.addEventListener('pointerdown', e => {
       if (e.button !== 0) return
+      this.stopCenter()
       this.dragged = false
       this.initial = {x:e.clientX, y:e.clientY, px:this.panX, py:this.panY, id:e.pointerId}
       this.tip.hidden = true
@@ -131,7 +136,7 @@ export class SkillTreeView {
     })
     const end = () => { this.initial.id = -1 }
     this.map.addEventListener('pointerup', end)
-    this.map.addEventListener('pointercancel', end)
+    this.map.addEventListener('pointercancel', () => { this.dragged = true; end() })
     this.map.addEventListener('pointerleave', () => { this.tip.hidden = true })
     this.map.addEventListener('wheel', e => {
       e.preventDefault()
@@ -140,9 +145,13 @@ export class SkillTreeView {
     host.addEventListener('click', e => {
       const el = e.target as Element
       const id = el.closest<SVGGElement>('[data-node]')?.dataset.node
-      if (id && !this.dragged) this.select(id)
+      if (id && !this.dragged) {
+        if (e.detail <= 1) this.purchasedOnFirstClick = false
+        if (this.selected !== id) this.select(id)
+        else if (!this.purchasedOnFirstClick) this.purchasedOnFirstClick = this.buy()
+      }
       const act = el.closest<HTMLElement>('[data-map]')?.dataset.map
-      if (act === 'buy' && this.actions.onPurchase(this.selected) && this.save && !this.host.hidden) this.refresh(this.save)
+      if (act === 'buy' && e.detail <= 1) this.buy()
       if (act === 'capstone') this.locate('capstone_big_crunch')
       if (act === 'center') this.center()
       if (act === 'in') this.zoom(this.scale * 1.25)
@@ -163,20 +172,40 @@ export class SkillTreeView {
     this.host.hidden = false
     if (!getVisibleNodes(save.levels).some(n => n.id === this.selected)) this.selected='grav_horizon'
     this.refresh(save)
-    this.center()
+    this.center(false)
   }
-  hide() { this.host.hidden = true; this.tip.hidden = true }
-  center() {
-    this.panX=0; this.panY=0
-    const expanded = this.save && getVisibleNodes(this.save.levels).length > 5
-    if (this.map.clientWidth < 510) {
-      this.scale=Math.max(.72,Math.min(1,this.map.clientWidth/460))
-    } else {
-      this.scale=Math.min(1.12, this.map.clientWidth/780, this.map.clientHeight/(expanded ? 725 : 550))
+  hide() { this.stopCenter(); this.host.hidden = true; this.tip.hidden = true }
+  private stopCenter() {
+    cancelAnimationFrame(this.centerFrame)
+    this.centerFrame = 0
+  }
+  center(animate = true) {
+    this.stopCenter()
+    this.tip.hidden = true
+    const visible = this.save ? getVisibleNodes(this.save.levels) : []
+    const halfWidth = Math.max(390, ...visible.map(node => Math.abs(node.x) + 75))
+    const halfHeight = Math.max(275, ...visible.map(node => Math.abs(node.y) + 77))
+    const fit = Math.min(1.12, this.map.clientWidth/(halfWidth*2), this.map.clientHeight/(halfHeight*2))
+    const target = this.map.clientWidth < 510 ? Math.max(.55,Math.min(1,this.map.clientWidth/535)) : Math.max(.34, fit)
+    const fromX=this.panX, fromY=this.panY, fromScale=this.scale
+    const render = (fraction: number) => {
+      const remaining = (1 - fraction) ** 3
+      this.panX = fromX * remaining
+      this.panY = fromY * remaining
+      this.scale = target + (fromScale - target) * remaining
+      this.position()
     }
-    this.position()
+    if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) { render(1); return }
+    const start = performance.now()
+    const tick = (now: number) => {
+      const fraction = Math.min(1, (now - start) / 240)
+      render(fraction)
+      this.centerFrame = fraction < 1 ? requestAnimationFrame(tick) : 0
+    }
+    this.centerFrame = requestAnimationFrame(tick)
   }
   private zoom(value:number, x?:number, y?:number) {
+    this.stopCenter()
     const next = Math.min(2.0, Math.max(.34, value))
     const r = this.map.getBoundingClientRect()
     const ax = x === undefined ? 0 : x-r.left-r.width/2
@@ -191,6 +220,7 @@ export class SkillTreeView {
     this.map.style.setProperty('--atlas-label-size', Math.max(13,Math.min(19,13/this.scale))+'px')
     this.map.style.setProperty('--atlas-level-size', Math.max(8.5,Math.min(13,8.5/this.scale))+'px')
     this.world.setAttribute('transform',`translate(${this.map.clientWidth/2+this.panX} ${this.map.clientHeight/2+this.panY}) scale(${this.scale})`)
+    this.scaleLabel.value = Math.round(this.scale * 100) + '%'
   }
 
   refresh(save:SaveData) {
@@ -202,28 +232,66 @@ export class SkillTreeView {
     this.host.querySelector('.atlas-bank')!.innerHTML=`<span>${icon('dust',17)} 星尘 <b>${nfmt.format(save.dust)}</b></span><span>${icon('core',17)} 暗核 <b>${nfmt.format(save.cores)}</b></span>`
     const edges=SKILLS.flatMap(n=>n.parents.map(id=>{
       const both=visible.has(id)&&visible.has(n.id)
-      if(n.anyParent && !both) return ''
+      if(n.requiredParents && !both) return ''
       const parent=nodeById.get(id)!
       const lit=save.levels[n.id]&&save.levels[id]
       return `<path class="atlas-edge ${lit?'lit':both?'front':'fog'}" d="${edgePath(parent,n)}"/>`
     })).join('')
-    const nodes=SKILLS.map(n=>{
-      const pos=`transform="translate(${n.x} ${n.y})"`
-      if(!visible.has(n.id)) return `<g class="atlas-fog" ${pos}><circle r="5" fill="none" stroke-dasharray="1 3"/><circle r="1.5" fill="currentColor"/></g>`
-      const level=save.levels[n.id]||0
-      return `<g ${pos} class="atlas-node ${level?'lit':''} ${n.id===this.selected?'selected':''}" data-node="${n.id}" tabindex="0" role="button" aria-label="${n.name}，等级 ${level} / ${n.maxLevel}">
-        <rect x="-62" y="-31" width="124" height="94" fill="transparent"/>
-        <circle class="atlas-halo" r="35"/><circle class="atlas-rim" r="29"/><circle class="atlas-medal" r="23"/>
-        <g class="atlas-glyph">${glyph(n)}</g>
-        <text class="atlas-label" y="48" text-anchor="middle">${n.name}</text>
-        <text class="atlas-level" y="62" text-anchor="middle">LV. ${level} / ${n.maxLevel}</text></g>`
-    }).join('')
-    const wasInitial = this.world.querySelectorAll('[data-node]').length === 5
-    this.world.innerHTML=marks+edges+nodes
-    if (wasInitial && visible.size > 5 && !this.panX && !this.panY) this.center()
+    this.world.querySelector('.atlas-edges')!.innerHTML=edges
+    const group = this.world.querySelector('.atlas-nodes')!
+    for (const n of SKILLS) {
+      // Keep the actual event target alive across purchases. Native multi-click counts
+      // and keyboard focus both depend on stable element identity.
+      let el = group.querySelector<SVGGElement>(`[data-star="${n.id}"]`)
+      if (!el) {
+        el = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+        el.dataset.star = n.id
+        el.setAttribute('transform', `translate(${n.x} ${n.y})`)
+        group.append(el)
+      }
+      if (!visible.has(n.id)) {
+        if (!el.classList.contains('atlas-fog')) {
+          el.setAttribute('class','atlas-fog')
+          for (const attr of ['data-node','tabindex','role','aria-label']) el.removeAttribute(attr)
+          el.innerHTML = '<circle r="5" fill="none" stroke-dasharray="1 3"/><circle r="1.5" fill="currentColor"/>'
+        }
+        continue
+      }
+      if (!el.hasAttribute('data-node')) {
+        el.dataset.node=n.id
+        el.setAttribute('role','button')
+        el.setAttribute('tabindex','0')
+        el.innerHTML=`<rect x="-62" y="-31" width="124" height="94" fill="transparent"/>
+          <circle class="atlas-halo" r="35"/><circle class="atlas-rim" r="29"/><circle class="atlas-medal" r="23"/>
+          <circle class="atlas-ready-ring" r="32.5"/><circle class="atlas-ready-dot" cx="22" cy="-22" r="3.4"/>
+          <g class="atlas-glyph">${glyph(n)}</g>
+          <text class="atlas-label" y="48" text-anchor="middle">${n.name}</text>
+          <text class="atlas-level" y="62" text-anchor="middle"></text>`
+      }
+      const level=save.levels[n.id]||0, full=level >= n.maxLevel
+      const affordable=canPurchaseSkill(n,save)
+      el.setAttribute('class',['atlas-node', level?'lit':'', full?'maxed':'', affordable?'affordable':'', n.id===this.selected?'selected':''].join(' '))
+      el.setAttribute('aria-label',`${n.name}，等级 ${level} / ${n.maxLevel}${full?'，已满级':affordable?'，可升级':''}`)
+      el.querySelector('.atlas-level')!.textContent = full ? 'MAX' : `LV. ${level} / ${n.maxLevel}`
+    }
     this.details()
   }
+  private buy(): boolean {
+    const id = this.selected
+    if (!this.save || !this.actions.onPurchase(id)) return false
+    if (!this.host.hidden) {
+      this.refresh(this.save)
+      const node = this.world.querySelector(`[data-node="${id}"]`)!
+      const ripple = document.createElementNS('http://www.w3.org/2000/svg','circle')
+      ripple.setAttribute('class','atlas-ripple')
+      ripple.setAttribute('r','25')
+      ripple.addEventListener('animationend', () => ripple.remove(), {once:true})
+      node.append(ripple)
+    }
+    return true
+  }
   private locate(id:string) {
+    this.stopCenter()
     const node=nodeById.get(id)!
     this.panX=-node.x*this.scale; this.panY=-node.y*this.scale
     this.position(); this.select(id)
@@ -255,14 +323,24 @@ export class SkillTreeView {
     const cost=getNodeCost(n,level), full=level>=n.maxLevel, open=isUnlocked(n,s.levels)
     const afford=s.dust>=cost.dust && s.cores>=cost.cores
     const state=full?'已达上限':!open?'前置节点未点亮':!afford?'资源不足':level?'升级节点':'点亮节点'
-    const missing=n.parents.filter(id=>!s.levels[id]).map(id=>nodeById.get(id)!.name).join('、')
-    this.inspector.innerHTML=`<div class="atlas-technical"><span>${sectors[n.branch]}</span><span>LV. ${level} / ${n.maxLevel}</span></div>
+    const missing=n.parents.filter(id=>!s.levels[id])
+    const requirement = n.requiredParents
+      ? `顶层分支已点亮 ${n.parents.length - missing.length} / ${n.parents.length} · ${n.parents.map(id=>nodeById.get(id)!.name).join('、')} 中至少需要 ${n.requiredParents} 项。`
+      : (!open ? '需点亮 · ' + missing.map(id=>nodeById.get(id)!.name).join('、') : '')
+    if (!this.inspector.firstElementChild) {
+      this.inspector.innerHTML = '<div class="atlas-info"></div><div class="atlas-order"><div class="atlas-price"></div><button type="button" data-map="buy"><span></span>' + icon('arrow',17) + '</button></div>'
+    }
+    this.inspector.querySelector('.atlas-info')!.innerHTML=`<div class="atlas-technical"><span>${sectors[n.branch]}</span><span>LV. ${level} / ${n.maxLevel}</span></div>
       ${diagram(n)}<div class="atlas-node-title"><h2>${n.name}</h2><span>${n.english}</span></div>
       <div class="atlas-pips" aria-hidden="true">${Array.from({length:n.maxLevel},(_,i)=>`<i class="${i<level?'on':''}"></i>`).join('')}</div>
       <p class="atlas-effect">${n.effect(Math.min(n.maxLevel,level+1))}</p>
-      ${open?'':`<p class="atlas-req">需点亮${n.anyParent?'其中之一':''} · ${missing}</p>`}
-      <div class="atlas-order">${full?'':`<div class="atlas-price"><span>研究费用</span><b>${icon('dust',15)} ${nfmt.format(cost.dust)}</b>${cost.cores?`<b>${icon('core',15)} ${cost.cores}</b>`:''}</div>`}
-      <button type="button" data-map="buy" ${full||!open||!afford?'disabled':''}>${state} ${icon('arrow',17)}</button></div>`
+      ${requirement && !full?`<p class="atlas-req">${requirement}</p>`:''}`
+    const price=this.inspector.querySelector<HTMLElement>('.atlas-price')!
+    price.hidden=full
+    price.innerHTML=`<span>研究费用</span><b>${icon('dust',15)} ${nfmt.format(cost.dust)}</b>${cost.cores?`<b>${icon('core',15)} ${cost.cores}</b>`:''}`
+    const button=this.inspector.querySelector<HTMLButtonElement>('[data-map=buy]')!
+    button.disabled=full||!open||!afford
+    button.querySelector('span')!.textContent=state
   }
 }
 

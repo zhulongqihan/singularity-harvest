@@ -1,6 +1,6 @@
 import './style.css'
 import { SoundSystem } from './audio/sound'
-import { computePlayerStats, purchaseSkill } from './game/skills'
+import { SKILLS, computePlayerStats, purchaseSkill } from './game/skills'
 import { Simulation } from './game/simulation'
 import { loadSave, resetSave, writeSave } from './game/storage'
 import { Renderer } from './render/renderer'
@@ -38,14 +38,15 @@ const tree = new SkillTreeView(hud.treeHost, {
   onLaunch: launch,
   onPurchase(id) {
     if (phase !== 'tree' || !purchaseSkill(save,id)) return false
-    sound.shatter(1 + (save.levels[id] || 0))
+    const level = save.levels[id]
+    sound.purchase(level,level === SKILLS.find(node=>node.id===id)?.maxLevel)
     if (id === 'capstone_big_crunch') {
       save.totalTime += betweenRuns
       betweenRuns = 0
       phase = 'ending'
       tree.hide()
       hud.ending()
-      sound.collapse(22)
+      sound.endgame()
       endTime = 0
     }
     writeSave(save)
@@ -74,12 +75,16 @@ function launch() {
   tree.hide()
   phase = 'playing'
   const stats = computePlayerStats(save.levels)
-  sim = new Simulation(stats,canvas.clientWidth,canvas.clientHeight,Math.random,save.cores,save.endless ? 1 + (save.overdriveRuns || 0) : 0)
-  hud.play(save.runs+1,save.endless)
+  const runNumber = save.runs + 1
+  const tier = save.endless ? save.overdriveRuns + 1 : 0
+  sim = new Simulation(stats,canvas.clientWidth,canvas.clientHeight,Math.random,save.cores,tier,runNumber)
+  hud.play(runNumber,tier)
+  syncCollectTarget()
   applyAudio()
 }
 function finishRun(run: Simulation) {
   const summary = run.summary()
+  const records = [summary.dust > save.bestRunDust ? '单局星尘' : '', summary.maxCombo > save.bestCombo ? '坍缩倍率' : ''].filter(Boolean)
   releaseInputs()
   save.dust += summary.dust
   save.cores += summary.cores
@@ -87,11 +92,12 @@ function finishRun(run: Simulation) {
   save.totalTime += summary.duration + betweenRuns
   betweenRuns = 0
   save.bestCombo = Math.max(save.bestCombo, summary.maxCombo)
+  save.bestRunDust = Math.max(save.bestRunDust, summary.dust)
   save.runs++
   if (save.endless) save.overdriveRuns = (save.overdriveRuns || 0) + 1
   writeSave(save)
   phase = 'summary'
-  hud.report(summary,save.runs)
+  hud.report(summary,save,{tier:run.overdrive, collapses:run.collapseCount, records})
 }
 function releaseInputs() {
   pointer = undefined
@@ -141,9 +147,17 @@ window.addEventListener('keyup', e=>{
   if(e.code==='Space' && spaceDown){e.preventDefault();spaceDown=false;sim?.setCharging(pointer!==undefined)}
 })
 new MutationObserver(()=>{if(hud.dialog.open)releaseInputs()}).observe(hud.dialog,{attributes:true,attributeFilter:['open']})
+function syncCollectTarget() {
+  if (!sim || phase !== 'playing') return
+  const icon = document.querySelector('[data-field="dust"]')?.getBoundingClientRect()
+  if (!icon) return
+  const field = canvas.getBoundingClientRect()
+  sim.setCollectTarget(icon.left + icon.width/2 - field.left, icon.top + icon.height/2 - field.top)
+}
 function resize() {
   renderer.resize()
   sim?.resize(canvas.clientWidth,canvas.clientHeight)
+  syncCollectTarget()
 }
 window.addEventListener('resize',resize)
 resize()
@@ -165,8 +179,10 @@ function frame(now:number) {
           case 'collapse': sound.collapse(evt.value);hud.collapse(sim.lastCombo);break
           case 'shatter': sound.shatter(sim.lastCombo);break
           case 'comet': sound.comet();break
+          case 'collect': sound.collect(evt.value);break
         }
       }
+      if (sim.charging) sound.updateCharge(sim.effectiveCaptured,sim.chargeTime)
       renderer.play(sim,visualTime)
       hud.tick(sim,save)
       if(sim.phase==='done')finishRun(sim)

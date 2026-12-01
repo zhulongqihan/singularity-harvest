@@ -87,8 +87,8 @@ export const SKILLS: SkillNodeDef[] = [
     n => '每击碎 40 颗星骸触发 4 秒狂热，引力、攻速、星尘产出 ×' + fever[n] + '。', 1),
   node('automation', 'auto_dark_amp', '暗能催化', 'Dark catalyst', ['auto_fever'], -650, 0, 3, 750, 2.2,
     n => '每持有 1 枚暗核，全局星尘收益额外 +' + pct(dark[n]) + '。', 2),
-  { ...node('automation', 'capstone_big_crunch', '宇宙大坍缩', 'The big crunch', ['grav_binary', 'wpn_supernova', 'eco_chain_feast'], -826, 0, 1, 4500, 1,
-    () => '引发宇宙大坍缩，记录本周目纪念碑，解锁无尽超载。', 10), anyParent: true },
+  { ...node('automation', 'capstone_big_crunch', '宇宙大坍缩', 'The big crunch', ['grav_binary', 'wpn_supernova', 'eco_chain_feast'], -826, 0, 1, 6000, 1,
+    () => '引发宇宙大坍缩，记录本周目纪念碑，解锁无尽超载。', 12), requiredParents: 2 },
 ]
 
 const byId = new Map(SKILLS.map(def => [def.id, def]))
@@ -121,21 +121,27 @@ export function getNodeCost(node: SkillNodeDef, currentLevel: number) {
   return { dust: Math.ceil(node.baseDust * scale), cores: Math.ceil(node.baseCores * scale) }
 }
 export function isUnlocked(node: SkillNodeDef, levels: Levels): boolean {
-  const has = (id: string) => levelOf(levels, id) > 0
-  return node.anyParent ? node.parents.some(has) : node.parents.every(has)
+  const lit = node.parents.filter(id => levelOf(levels, id) > 0).length
+  return lit >= (node.requiredParents ?? node.parents.length)
 }
 export function getVisibleNodes(levels: Levels) {
   return SKILLS.filter(node => levelOf(levels, node.id) > 0 || !node.parents.length || node.parents.some(id => levelOf(levels, id) > 0))
 }
 export function purchaseSkill(save: SaveData, id: string): boolean {
   const node = byId.get(id)
-  if (!node || !isUnlocked(node, save.levels)) return false
+  if (!node || !canPurchaseSkill(node, save)) return false
   const level = levelOf(save.levels, id)
   const cost = getNodeCost(node, level)
-  if (level >= node.maxLevel || save.dust < cost.dust || save.cores < cost.cores) return false
   save.levels[id] = level + 1
   save.dust -= cost.dust
   save.cores -= cost.cores
   if (id === 'capstone_big_crunch') save.endless = true
   return true
+}
+
+export function canPurchaseSkill(node: SkillNodeDef, save: SaveData): boolean {
+  const level = levelOf(save.levels, node.id)
+  const cost = getNodeCost(node, level)
+  return level < node.maxLevel && isUnlocked(node, save.levels)
+    && save.dust >= cost.dust && save.cores >= cost.cores
 }

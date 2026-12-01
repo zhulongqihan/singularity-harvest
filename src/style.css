@@ -57,7 +57,13 @@ kbd{font:9px var(--mono);letter-spacing:.09em;border:1px solid #434750;border-ra
 .clock>div{height:2px;background:#2c313d}
 .clock i{display:block;height:100%;background:var(--gold);transform-origin:left}
 .combo{position:absolute;top:115px;width:100%;text-align:center;color:var(--gold);font:italic 23px Georgia,serif;letter-spacing:.12em;opacity:0}
-.first-guide{position:absolute;transform:translateX(-50%);white-space:nowrap;font-size:12px;letter-spacing:.07em;color:#f4eddc;text-shadow:0 1px 3px #000;background:#081019b5;padding:7px 12px;border-radius:3px}
+.first-guide{position:absolute;bottom:72px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:12px;letter-spacing:.07em;color:#f4eddc;text-shadow:0 1px 3px #000;background:#081019b5;padding:7px 12px;border-radius:3px;transition:opacity .32s}
+.first-guide.dismissed{opacity:0}
+.dust-target{display:inline-flex}
+.tier-bonuses,.report-tier small{display:block;margin:7px 0 0;font:11px/1.35 var(--sans);color:#d1bfa8}
+.report-tier{margin:-7px 0 16px;font:14px/1.35 var(--mono);color:var(--gold)}
+.record-badge{display:inline-block;margin-top:12px;padding:4px 10px;border:1px solid #b58c50;background:#c99a5012;color:#ffda98;font:11px var(--mono);letter-spacing:.09em}
+.report{max-height:94%;overflow:auto}
 .run-caption,.capture{position:absolute;bottom:27px;font-size:11px;letter-spacing:.13em;color:#b3bcc7;display:flex;align-items:center;gap:9px}
 .run-caption{left:4vw}.run-caption i{width:5px;height:5px;background:#70eeef;border-radius:50%;box-shadow:0 0 8px #65e8f5}
 .capture{right:4vw}.capture b{font:16px var(--mono);color:#c3f4f6}

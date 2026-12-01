@@ -1,6 +1,6 @@
 import { icon, crystalIcon } from './icons'
 import type { RunSummary, SaveData } from '../game/types'
-import type { Simulation } from '../game/simulation'
+import { overdriveBonuses, type Simulation } from '../game/simulation'
 
 type Commands = {
   launch(): void
@@ -11,12 +11,16 @@ type Commands = {
 }
 const catalog = [
   ['青晶星骸','CYAN SHARD','#4df0ff','10','4','初始星域的六面晶体。将多颗星骸牵入同一吸积盘，可大幅提高坍缩收益。'],
-  ['金辉巨晶','GOLD GIANT','#ffd15c','34','22','点亮「金辉矿脉」后出现。厚重的金色晶壳会碎裂成多枚高价值拾取球。'],
+  ['金辉巨晶','GOLD GIANT','#ffd15c','34','22','从第二航次起偶尔能遇到巡游金晶。点亮「金辉矿脉」可提高出现率，击碎晶壳会喷出更多金芒拾取球。'],
   ['裂变红核','FISSION CORE','#ff4668','16','9','点亮「裂变红核解码」后出现。击碎后延迟爆炸，可引燃周围红核。'],
   ['暗物质彗星','DARK COMET','#c86bff','44','38','点亮「暗物质彗星」后出现。留意边缘紫色预警，击碎彗核可以获得暗核。']
 ]
 const number = (n:number) => Math.floor(n).toLocaleString('en-US')
 const serial = (n:number) => String(n).padStart(2,'0')
+function tierBonuses(tier: number) {
+  const {hpMultiplier,dustMultiplier}=overdriveBonuses(tier)
+  return `星骸强度 +${Math.round((hpMultiplier-1)*100)}% · 星尘 +${Math.round((dustMultiplier-1)*100)}%`
+}
 
 export class Hud {
   readonly treeHost: HTMLElement
@@ -26,7 +30,6 @@ export class Hud {
   private muted = false
   private volume = .45
   private lastDust = 0
-  private lastCombo = 0
   private mode = ''
   private inputs = new Map<string,HTMLElement>()
 
@@ -85,12 +88,13 @@ export class Hud {
       <div class="object-tag">事件视界 <span>EVENT HORIZON</span></div>
       <aside class="field-guide"><div class="guide-heading">星骸图鉴 <span>FIELD GUIDE</span></div><div class="specimens">${legend}</div></aside>`)
   }
-  play(run:number,endless:boolean) {
-    this.lastDust=0; this.lastCombo=0
-    this.page('playing',`<div class="balances"><div>${icon('dust')}<b data-field="dust">0</b><small>星尘</small></div>
+  play(run:number,tier:number) {
+    this.lastDust=0
+    this.page('playing',`<div class="balances"><div><span data-field="dust" class="dust-target">${icon('dust')}</span><b data-field="dust-value">0</b><small>星尘</small></div>
       <div>${icon('core',17)}<b data-field="cores">0</b><small>暗核</small></div></div>
-      <div class="clock"><small>${endless?'无尽超载':'收割航次'} / ${serial(run)}</small><strong data-field="time"></strong><div><i data-field="bar"></i></div></div>
-      <div data-field="combo" class="combo"></div><div data-field="guide" class="first-guide">按住左键或空格吸积 · 松手触发坍缩</div>
+      <div class="clock"><small>${tier?'无尽超载 / Tier '+tier:'收割航次 / '+serial(run)}</small><strong data-field="time"></strong><div><i data-field="bar"></i></div>
+        ${tier?`<p class="tier-bonuses">${tierBonuses(tier)}</p>`:''}</div>
+      <div data-field="combo" class="combo"></div>${run===1?'<div data-field="guide" class="first-guide">按住左键或空格吸积 · 松手触发坍缩</div>':''}
       <div class="run-caption"><i></i>引力场在线 <span>GRAVITY FIELD</span></div>
       <div class="capture">吸积盘 <b data-field="count">00</b> 星骸</div>`)
   }
@@ -98,24 +102,24 @@ export class Hud {
     if(this.mode!=='playing')return
     const get=(id:string)=>this.inputs.get(id)!
     const set=(id:string,v:string)=>{const el=get(id);if(el.textContent!==v)el.textContent=v}
-    set('dust',number(save.dust+sim.dust));set('cores',number(save.cores+sim.cores))
-    set('time',Math.max(0,sim.remaining).toFixed(1)+'s');set('count',serial(sim.capturedCount))
+    set('dust-value',number(save.dust+sim.dust));set('cores',number(save.cores+sim.cores))
+    set('time',Math.max(0,sim.remaining).toFixed(1)+'s');set('count',serial(sim.effectiveCaptured))
     get('bar').style.transform=`scaleX(${Math.max(0,sim.remaining/(sim.remaining+sim.elapsed||1))})`
-    if(sim.dust>this.lastDust) {get('dust').animate([{transform:'scale(1.12)'},{transform:'scale(1)'}],160);this.lastDust=sim.dust}
-    const guide=get('guide')
-    guide.hidden=save.runs>0||sim.elapsed>4||this.lastCombo>0
-    guide.style.left=`${Math.max(130,Math.min(sim.width-130,sim.x))}px`
-    guide.style.top=`${Math.min(sim.height-60,sim.y+55)}px`
+    if(sim.dust>this.lastDust) {get('dust-value').animate([{transform:'scale(1.12)'},{transform:'scale(1)'}],160);this.lastDust=sim.dust}
   }
   collapse(combo:number) {
-    this.lastCombo=combo
+    this.inputs.get('guide')?.classList.add('dismissed')
     const badge=this.inputs.get('combo')
     if(badge && combo>=1.18) {badge.textContent='COLLAPSE ×'+combo.toFixed(1);badge.animate([{opacity:0},{opacity:1,offset:.12},{opacity:1,offset:.65},{opacity:0}],1150)}
   }
-  report(s:RunSummary, run:number) {
-    this.page('summary',`<section class="report"><span class="report-orbit">${icon('orbit',52)}</span><small>HARVEST LOG / ${serial(run)}</small><h2>航次结算</h2>
+  report(s:RunSummary, save:SaveData, details:{tier:number;collapses:number;records:string[]}) {
+    const {tier,collapses,records}=details
+    const showCores=save.levels.eco_comet>0 || s.cores>0
+    this.page('summary',`<section class="report"><span class="report-orbit">${icon('orbit',52)}</span><small>HARVEST LOG / ${serial(save.runs)}</small><h2>航次结算</h2>
+      ${tier?`<p class="report-tier">无尽超载 · Tier ${tier}<small>${tierBonuses(tier)}</small></p>`:''}
       <div class="harvested">${icon('dust',29)} +${number(s.dust)} <span>星尘</span></div>
-      <dl><div><dt>暗核</dt><dd>+${number(s.cores)}</dd></div><div><dt>击碎星骸</dt><dd>${number(s.kills)}</dd></div><div><dt>最高倍率</dt><dd>×${s.maxCombo.toFixed(1)}</dd></div></dl>
+      ${records.length?`<div class="record-badge" title="${records.join('、')}">NEW RECORD · 破纪录</div>`:''}
+      <dl><div><dt>${showCores?'暗核':'坍缩次数'}</dt><dd>${showCores?'+'+number(s.cores):number(collapses)}</dd></div><div><dt>击碎星骸</dt><dd>${number(s.kills)}</dd></div><div><dt>最高倍率</dt><dd>×${s.maxCombo.toFixed(1)}</dd></div></dl>
       <button class="launch" data-act="tree">展开技能星图 ${icon('arrow')}</button></section>`)
   }
   tree() { this.page('tree','') }

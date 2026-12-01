@@ -2,10 +2,12 @@ import type { Crystal, Point } from '../game/entities'
 import type { Simulation } from '../game/simulation'
 import { makeAccretionPlate } from './accretion'
 import { deepSpace, supernovaRemnant } from './deepSpace'
+import { anticipation, chargeProgress, comboPreview, floatingLabels, lightning, shockwave } from './combatFeedback'
 import { spacetimeGrid } from './spacetimeGrid'
 
 const TAU = Math.PI * 2
 const hues = { cyan: '#4df0ff', gold: '#ffd15c', volatile: '#ff4668', comet: '#c86bff' }
+const spriteRadius = { cyan: 9, gold: 14, volatile: 11, comet: 16 }
 
 function disk(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string) {
   ctx.fillStyle=fill
@@ -35,6 +37,7 @@ function glowSprite(color: string) {
 
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D
+  private readonly crystalAtlas=new Map<string,HTMLCanvasElement>()
   private readonly halo = new Map<string,HTMLCanvasElement>()
   private readonly plate: HTMLCanvasElement
   private readonly bloom: HTMLCanvasElement
@@ -128,6 +131,47 @@ export class Renderer {
     ellipse(c,0,0,r+2.6,r+2.6,0,phase,phase+3.2,'#ffcd87',1.15)
     c.restore()
   }
+  private crystalSprite(type:Crystal['type'],flash:boolean,cracked:boolean) {
+    const r=spriteRadius[type]
+    const key=type+'-'+Number(flash)+'-'+Number(cracked)
+    let image=this.crystalAtlas.get(key)
+    if(image)return image
+    const extent=Math.ceil(r*(type==='comet'?5.1:1.55))+2
+    image=document.createElement('canvas')
+    image.width=image.height=extent*4
+    const c=image.getContext('2d')!,col=hues[type]
+    c.scale(2,2);c.translate(extent,extent)
+    let points:Point[]=[]
+    if(type==='comet'){
+      const t=c.createLinearGradient(-r*5,0,0,0)
+      t.addColorStop(0,'#c86bff00');t.addColorStop(.75,'#c86bff95');t.addColorStop(1,'#ffe2b8')
+      c.fillStyle=t
+      path(c,[{x:-r*5,y:0},{x:0,y:-r*.57},{x:r,y:0},{x:0,y:r*.57}],true);c.fill()
+      points=[{x:1.4*r,y:0},{x:-r*.25,y:r*.62},{x:-r*1.4,y:0},{x:-r*.25,y:-r*.62}]
+    }else{
+      const n=type==='gold'?8:6
+      for(let i=0;i<n;i++){
+        const a=i*TAU/n
+        const rr=type==='volatile'?(i%2?r*.52:r*1.22):type==='gold'&&i%2?r*.65:r
+        points.push({x:Math.cos(a)*rr,y:Math.sin(a)*rr})
+      }
+    }
+    path(c,points,true);c.fillStyle=flash?'#efffff':type==='cyan'?'#14596c':type==='gold'?'#89601c':type==='comet'?'#743799':'#8b2239';c.fill()
+    c.strokeStyle=flash?'white':col;c.lineWidth=1.35;c.stroke()
+    const inner=points.map(p=>({x:p.x*.52-r*.08,y:p.y*.52-r*.12}))
+    path(c,inner,true);c.strokeStyle=flash?'white':col+'cc';c.lineWidth=.84;c.stroke()
+    for(let i=0;i<points.length;i++){
+      const j=(i+1)%points.length
+      path(c,[points[i],points[j],inner[j],inner[i]],true)
+      c.fillStyle=col+(i%3===0?'8d':i%3===1?'38':'0a');c.fill()
+      c.beginPath();c.moveTo(points[i].x,points[i].y);c.lineTo(inner[i].x,inner[i].y);c.strokeStyle=col+'91';c.stroke()
+    }
+    if(cracked){
+      path(c,[{x:-r*.6,y:-r*.5},{x:-r*.12,y:-r*.34},{x:-r*.22,y:0},{x:r*.14,y:r*.12},{x:r*.22,y:r*.74}]);c.strokeStyle='#ffedcc';c.stroke()
+    }
+    this.crystalAtlas.set(key,image)
+    return image
+  }
   private crystal(o: Crystal,time:number) {
     const c=this.ctx,col=hues[o.type],r=o.radius
     const flash=o.flash>0
@@ -140,34 +184,11 @@ export class Renderer {
     c.translate(o.x+(flash?Math.sin(time*100+o.id)*1.5:0),o.y)
     const angle=o.type==='comet'?Math.atan2(o.vy,o.vx):o.angle
     c.rotate(angle)
-    let points:Point[]=[]
-    if(o.type==='comet'){
-      const t=c.createLinearGradient(-r*5,0,0,0)
-      t.addColorStop(0,'#c86bff00');t.addColorStop(.75,'#c86bff95');t.addColorStop(1,'#ffe2b8')
-      c.fillStyle=t
-      path(c,[{x:-r*5,y:0},{x:0,y:-r*.57},{x:r,y:0},{x:0,y:r*.57}],true);c.fill()
-      points=[{x:1.4*r,y:0},{x:-r*.25,y:r*.62},{x:-r*1.4,y:0},{x:-r*.25,y:-r*.62}]
-    }else{
-      const n=o.type==='gold'?8:6
-      for(let i=0;i<n;i++){
-        const a=i*TAU/n
-        const rr=o.type==='volatile'?(i%2?r*.52:r*1.22*(1+.08*Math.sin(time*7+o.id))):o.type==='gold'&&i%2?r*.65:r
-        points.push({x:Math.cos(a)*rr,y:Math.sin(a)*rr})
-      }
-    }
-    path(c,points,true);c.fillStyle=flash?'#efffff':o.type==='cyan'?'#14596c':o.type==='gold'?'#89601c':o.type==='comet'?'#743799':'#8b2239';c.fill()
-    c.strokeStyle=flash?'white':col;c.lineWidth=1.35;c.stroke()
-    const inner=points.map(p=>({x:p.x*.52-r*.08,y:p.y*.52-r*.12}))
-    path(c,inner,true);c.strokeStyle=flash?'white':col+'cc';c.lineWidth=.84;c.stroke()
-    for(let i=0;i<points.length;i++){
-      const j=(i+1)%points.length
-      path(c,[points[i],points[j],inner[j],inner[i]],true)
-      c.fillStyle=col+(i%3===0?'8d':i%3===1?'38':'0a');c.fill()
-      c.beginPath();c.moveTo(points[i].x,points[i].y);c.lineTo(inner[i].x,inner[i].y);c.strokeStyle=col+'91';c.stroke()
-    }
-    if(o.hp<o.maxHp*.5){
-      path(c,[{x:-r*.6,y:-r*.5},{x:-r*.12,y:-r*.34},{x:-r*.22,y:0},{x:r*.14,y:r*.12},{x:r*.22,y:r*.74}]);c.strokeStyle='#ffedcc';c.stroke()
-    }
+    const image=this.crystalSprite(o.type,flash,o.hp<o.maxHp*.5)
+    const size=image.width/2*r/spriteRadius[o.type]
+    const pulse=o.type==='volatile'?1+.052*Math.sin(time*7+o.id):1
+    c.scale(pulse,pulse)
+    c.drawImage(image,-size/2,-size/2,size,size)
     c.restore()
   }
 
@@ -177,7 +198,9 @@ export class Renderer {
     c.save();c.scale(this.w/sim.width,this.h/sim.height)
     const shake=Math.min(sim.shake,11)
     c.translate(Math.sin(time*142)*shake,Math.cos(time*171)*shake*.72)
-    const power=sim.charging?Math.min(1.7,.23+sim.chargeTime*.3+sim.capturedCount*.046):0
+    const count=sim.effectiveCaptured, combo=sim.projectedCombo
+    const tension=Math.min(1,Math.max(0,count/18))
+    const power=sim.charging?Math.min(1.9,.18+sim.chargeTime*.20+tension*1.48):0
     spacetimeGrid(c,sim.width,sim.height,sim,1.0+power*.55,sim.binaries,sim.shockwaves)
     for(const w of sim.wells) {
       c.globalAlpha=Math.min(1,w.life*3);this.core(w.x,w.y,8,time,0)
@@ -185,7 +208,8 @@ export class Renderer {
     c.globalAlpha=1
     if(sim.charging){
       const r=sim.stats.captureRadius
-      this.glow(sim.x,sim.y,r*1.35,'#1e8c9d',.34+power*.13)
+      this.glow(sim.x,sim.y,r*(1.35-.37*tension),combo>=6?'#b8884d':'#268a9d',.26+power*.23)
+      chargeProgress(c,sim,r,count,sim.stats.autoNovaThreshold,time)
       ellipse(c,sim.x,sim.y,r,r,0,0,TAU,'#6ceaff29',.9)
       for(let i=0;i<6;i++){
         const a=i*TAU/6+time*.16
@@ -193,37 +217,29 @@ export class Renderer {
       }
       for(let i=0;i<68;i++){
         const t=(i*.618034+time*(.24+i%3*.03))%1
-        const radius=23+(1-t)**1.5*r
-        const angle=i*2.4+t*t*5.2+time*.15
-        const turn=.03+t*t*.34
+        const radius=22+(1-t)**(1.38+tension*.9)*r
+        const angle=i*2.4+t*t*(4.8+2.6*tension)+time*(.15+tension*.39)
+        const turn=.03+t*t*(.28+tension*.24)
         const px=sim.x+radius*Math.cos(angle),py=sim.y+radius*Math.sin(angle)
         c.beginPath()
         c.moveTo(px,py)
         c.quadraticCurveTo(sim.x+(radius+1)*Math.cos(angle-turn/2),sim.y+(radius+1)*Math.sin(angle-turn/2),
           sim.x+(radius+3)*Math.cos(angle-turn),sim.y+(radius+3)*Math.sin(angle-turn))
-        c.strokeStyle=i%5===0?'rgba(255,197,118,'+(.16+t*.60)+')':'rgba(104,231,251,'+(.14+t*.57)+')'
+        c.strokeStyle=i%5===0?'rgba(255,197,118,'+(.16+t*.60)+')':'rgba(104,231,251,'+(.12+t*(.49+tension*.29))+')'
         c.lineWidth=.65+t*.57;c.stroke()
       }
     }
     for(const o of sim.crystals)this.crystal(o,time)
-    this.core(sim.x,sim.y,sim.implosion>0?13:18,time,power,sim.charging&&sim.stats.sawDps>0)
+    const recoil=sim.implosion>0 ? Math.sin(Math.PI*sim.implosionProgress)*5+sim.implosionProgress*2 : 0
+    this.core(sim.x,sim.y,18-recoil,time,power,sim.charging&&sim.stats.sawDps>0)
+    if(sim.implosion>0)anticipation(c,sim.implosionOrigin??sim,sim.implosionProgress,combo)
     for(const b of sim.binaries)this.core(b.x,b.y,9,time,0)
     c.globalCompositeOperation='lighter'
     for(const p of sim.projectiles){
       c.beginPath();c.moveTo(p.x-p.vx*.046,p.y-p.vy*.046);c.lineTo(p.x,p.y);c.strokeStyle='#74efff';c.lineWidth=1.65;c.stroke()
       this.glow(p.x,p.y,8,'#6deeff',.72)
     }
-    for(const a of sim.arcs){
-      const dx=a.to.x-a.from.x,dy=a.to.y-a.from.y,len=Math.hypot(dx,dy)||1
-      c.globalAlpha=Math.max(.05,a.life/a.maxLife)
-      c.beginPath();c.moveTo(a.from.x,a.from.y)
-      if(!a.beam)for(let i=1;i<8;i++){
-        const jiggle=Math.sin(i*852.4+a.from.x*3.3+a.to.y)*Math.min(13,len*.105)
-        c.lineTo(a.from.x+dx*i/8-dy/len*jiggle,a.from.y+dy*i/8+dx/len*jiggle)
-      }
-      c.lineTo(a.to.x,a.to.y);c.lineWidth=a.beam?11:4.5;c.strokeStyle=a.color+'3e';c.stroke()
-      c.lineWidth=a.beam?2.6:1.2;c.strokeStyle=a.color;c.stroke()
-    }
+    for(const a of sim.arcs)lightning(c,a,time)
     c.globalAlpha=1
     for(const s of sim.satellites){
       this.glow(s.x,s.y,13,'#8cdeff',.65)
@@ -243,24 +259,15 @@ export class Renderer {
       c.strokeStyle=o.color+'62';c.lineWidth=r*.78;c.stroke()
       this.glow(o.x,o.y,r*5,o.color,.66);disk(c,o.x,o.y,r,o.color)
     }
-    for(const w of sim.shockwaves){
-      const alpha=w.life/w.maxLife,r=Math.max(.5,w.radius)
-      c.globalAlpha=alpha*alpha*(w.color.toLowerCase()==='#ff4668'?.70:1)
-      const edge=c.createRadialGradient(w.x,w.y,r*.70,w.x,w.y,r)
-      edge.addColorStop(0,w.color+'00');edge.addColorStop(.85,w.color+'12');edge.addColorStop(.993,w.color+'38');edge.addColorStop(1,w.color+'00')
-      c.fillStyle=edge;c.fillRect(w.x-r,w.y-r,r*2,r*2)
-      ellipse(c,w.x,w.y,r,r,0,0,TAU,w.color,1.4+alpha*2.8)
-      ellipse(c,w.x,w.y,r*.968,r*.968,0,0,TAU,w.color+'70',.85)
-    }
+    for(const w of sim.shockwaves)shockwave(c,w)
     c.globalAlpha=1;c.globalCompositeOperation='source-over'
     for(const w of sim.warnings){
       c.save();c.translate(Math.max(20,Math.min(sim.width-20,w.x)),Math.max(26,Math.min(sim.height-26,w.y)));c.rotate(Math.atan2(w.vy,w.vx))
       this.glow(0,0,27,'#c86bff',.65+Math.sin(time*17)*.28)
       path(c,[{x:-7,y:-7},{x:4,y:0},{x:-7,y:7}]);c.lineWidth=2;c.strokeStyle='#ecbfff';c.stroke();c.restore()
     }
-    for(const f of sim.texts){
-      c.globalAlpha=Math.min(1,f.life*3);c.fillStyle=f.color;c.textAlign='center';c.font='bold 12px monospace';c.fillText(f.text,f.x,f.y)
-    }
+    if(sim.charging && !sim.implosion)comboPreview(c,sim,sim.width,sim.height,combo,count)
+    floatingLabels(c,sim.texts,sim.width,sim.height)
     c.restore()
     // The upper edge lies beneath the transparent telemetry strip.
     const upper=c.createLinearGradient(0,0,0,97)
