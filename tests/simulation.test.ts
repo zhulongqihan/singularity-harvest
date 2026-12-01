@@ -244,3 +244,116 @@ it('does not count lightning-assisted kills as direct cutter kills', () => {
   expect(s.kills).toBe(3); expect(s.chargeSawKills).toBe(1)
   expect(s.effectiveCaptured).toBe(1)
 })
+
+function anomalyRun(roll: number, run: number, levels: Record<string, number> = {}) {
+  return new Simulation(computePlayerStats({ core_wake: 1, ...levels }), 1280, 720, () => roll, 0, 0, run)
+}
+it('schedules one eligible anomaly in the middle of the third and subsequent exposures', () => {
+  for (const run of [1, 2, 3, 4]) {
+    const s = anomalyRun(.8, run)
+    let start = 0, end = 0, starts = 0
+    while (s.phase !== 'done') {
+      s.update(1 / 60)
+      for (const e of s.drainEvents()) {
+        if (e.type === 'anomalyStart') {
+          starts++; start = s.elapsed
+          expect(e.anomaly).toBe('focus')
+          expect(s.remaining / s.stats.duration).toBeGreaterThanOrEqual(.55 - 1 / 1200)
+          expect(s.remaining / s.stats.duration).toBeLessThanOrEqual(.65)
+        }
+        if (e.type === 'anomalyEnd') end = s.elapsed
+      }
+    }
+    expect(starts).toBe(run < 3 ? 0 : 1)
+    if (run >= 3) expect(end - start).toBeCloseTo(5.5, 6)
+    expect(s.observations.anomaly).toBe(run < 3 ? null : 'focus')
+  }
+})
+it('rewinds peripheral debris toward the center and doubles replacement spawning', () => {
+  const active = anomalyRun(.1, 3), baseline = anomalyRun(.1, 1)
+  while (!active.anomaly) { frames(active, 1); frames(baseline, 1) }
+  expect(active.anomaly.kind).toBe('rewind')
+  for (const s of [active, baseline]) {
+    s.crystals.length = 0
+    const c = s.spawnCrystal('cyan', 50, 50)!
+    c.vx = c.vy = 0
+  }
+  frames(active, 140); frames(baseline, 140)
+  expect(active.crystals[0].x).toBeGreaterThan(baseline.crystals[0].x + 10)
+  expect(active.crystals.length).toBeGreaterThanOrEqual(baseline.crystals.length + 2)
+})
+it('locks a moving focus bonus at shutter release even if the field expires during windup', () => {
+  const s = anomalyRun(.8, 3)
+  while (!s.anomaly) frames(s, 1)
+  const start = { x: s.anomaly.x, y: s.anomaly.y }
+  while (s.anomaly!.remaining > .07) {
+    s.setPointer(s.anomaly!.x, s.anomaly!.y); frames(s, 1)
+  }
+  expect(Math.hypot(start.x - s.anomaly!.x, start.y - s.anomaly!.y)).toBeGreaterThan(10)
+  expect(s.inFocus).toBe(true)
+  s.crystals.length = 0; s.spawnCrystal('cyan', s.x, s.y)
+  s.collapse()
+  const expected = comboFor(1, s.stats) * 1.5
+  expect(s.projectedCombo).toBeCloseTo(expected)
+  s.setPointer(10, 10); frames(s, 9)
+  expect(s.anomaly).toBe(null); expect(s.lastCombo).toBeCloseTo(expected)
+  expect(s.drainEvents().filter(e => e.type === 'focusedCollapse')).toHaveLength(1)
+  expect(s.shockwaves.some(w => w.kind === 'focused')).toBe(true)
+})
+it('offers light leaks only after red or gold unlock and raises their spawn weights temporarily', () => {
+  let roll = .95
+  const s = new Simulation(computePlayerStats({ eco_volatile: 1, eco_gold: 1 }), 1280, 720, () => roll, 0, 0, 3)
+  while (!s.anomaly) frames(s, 1)
+  expect(s.anomaly.kind).toBe('leak')
+  s.crystals.length = 0; roll = .14
+  expect(s.spawnCrystal()?.type).toBe('volatile')
+  roll = .30; expect(s.spawnCrystal()?.type).toBe('gold')
+  while (s.anomaly) frames(s, 1)
+  s.crystals.length = 0; roll = .14
+  expect(s.spawnCrystal()?.type).toBe('gold')
+  roll = .30; expect(s.spawnCrystal()?.type).toBe('cyan')
+})
+it('freezes every simulation clock, discards a primed collapse and resumes without latent input', () => {
+  const s = anomalyRun(.7, 3)
+  while (!s.anomaly) frames(s, 1)
+  s.setCharging(true); frames(s, 6); s.setCharging(false); frames(s, 1)
+  expect(s.implosion).toBeGreaterThan(0)
+  s.pause(); expect(s.implosion).toBe(0)
+  const snapshot = JSON.stringify([s.elapsed, s.anomaly, s.crystals, s.orbs, s.warnings, s.x, s.y, s.target])
+  s.setPointer(4, 20); s.collapse(); s.setCharging(true); frames(s, 200)
+  expect(JSON.stringify([s.elapsed, s.anomaly, s.crystals, s.orbs, s.warnings, s.x, s.y, s.target])).toBe(snapshot)
+  s.resume(); frames(s, 15)
+  expect(s.collapseCount).toBe(0); expect(s.charging).toBe(false)
+  expect(s.elapsed).toBeGreaterThan(8)
+})
+it('early extraction credits uncollected dust and cores once and discards pending damage', () => {
+  const s = field()
+  s.spawnCrystal('cyan', s.x, s.y)
+  s.orbs.push({ x: 1100, y: 600, vx: 0, vy: 0, age: 0, dust: 42, cores: 2, color: '#fff' })
+  s.collapse(); s.pause(); s.endEarly(); s.endEarly(); frames(s, 45)
+  expect(s.phase).toBe('done'); expect(s.endedEarly).toBe(true)
+  expect(s.summary()).toMatchObject({ dust: 42, cores: 2, kills: 0, duration: 0 })
+  expect(s.orbs).toHaveLength(0); expect(s.drainEvents().filter(e => e.type === 'end')).toHaveLength(1)
+})
+it('counts only connected volatile kills in a chain and tracks crystal species independently', () => {
+  const s = field({ core_wake: 5, eco_volatile: 1, eco_comet: 1 })
+  // Left and right root blasts are independent; only the right blast has descendants.
+  for (const offset of [-185, 185, 322, 465]) s.spawnCrystal('volatile', s.x + offset, s.y)
+  s.spawnCrystal('cyan', s.x, s.y); s.spawnCrystal('comet', s.x + 5, s.y)
+  s.spawnCrystal('gold', s.x + 9, s.y)
+  s.collapse(); frames(s, 26)
+  expect(s.observations.killsByType).toEqual({ cyan: 1, volatile: 4, comet: 1, gold: 1 })
+  expect(s.observations.maxRedChain).toBe(3)
+  expect(s.observations.maxCaptured).toBeGreaterThanOrEqual(3)
+})
+it('resumes a frozen chain at the same point and ignores early extraction after a full finish', () => {
+  const s = field({ core_wake: 3, eco_volatile: 1 })
+  s.spawnCrystal('volatile', s.x + 95, s.y); s.spawnCrystal('volatile', s.x + 208, s.y)
+  s.collapse(); frames(s, 9)
+  s.pause(); frames(s, 150)
+  expect(s.observations.maxRedChain).toBe(1)
+  s.resume(); frames(s, 5)
+  expect(s.observations.maxRedChain).toBe(2)
+  frames(s, 1300); expect(s.phase).toBe('done')
+  s.endEarly(); expect(s.endedEarly).toBe(false)
+})

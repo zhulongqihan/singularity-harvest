@@ -19,7 +19,12 @@ function play(levels: Levels, seed: number, cores = 0, runNumber = 1) {
     s.update(1 / 60)
     s.drainEvents()
   }
-  return s.summary()
+  const summary = s.summary()
+  const observed = s.observations
+  expect(Object.values(observed.killsByType).reduce((a, b) => a + b, 0)).toBe(summary.kills)
+  expect(observed.maxRedChain).toBeLessThanOrEqual(observed.killsByType.volatile)
+  expect(observed.anomaly === null).toBe(runNumber < 3)
+  return summary
 }
 it('makes the first session pay for two or more immediately available upgrades', () => {
   for (const seed of [5, 27, 42, 74]) {
