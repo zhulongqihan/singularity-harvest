@@ -1,5 +1,21 @@
 import type { Levels, PlayerStats, SaveData, SkillBranch, SkillNodeDef } from './types'
 
+export const volatileChance = (level: number) => level > 0 ? .07 + .025 * level : 0
+export const goldChance = (level: number) => level > 0 ? .07 + .026 * level : 0
+export const cometTiers = [Infinity, 17, 12, 8].map((period, level) => {
+  // The core roll is 1 + floor(uniform[0, 2.05) + bias), capped at three.
+  const bias = Math.max(0, level - 1) * .45
+  const oneCore = (1 - bias) / 2.05
+  const upToTwo = (2 - bias) / 2.05
+  return { period, oneCore, upToTwo }
+})
+const chanceText = (chance: number) => (chance * 100).toFixed(1) + '%'
+function cometEffect(level: number) {
+  const { period, oneCore, upToTwo } = cometTiers[level]
+  const rates = [oneCore, upToTwo - oneCore, 1 - upToTwo].map(chanceText)
+  return '每 ' + period + ' 秒出现彗星，提前 0.65 秒预警。击碎获 38 星尘，掉落 1 / 2 / 3 枚暗核的概率分别约为 ' + rates.join(' / ') + '。'
+}
+
 const saw = [0, 8, 14, 22, 32, 46]
 const blades = [0, 4, 7, 10, 14]
 const jumps = [0, 2, 4, 6, 9]
@@ -55,11 +71,11 @@ export const SKILLS: SkillNodeDef[] = [
   node('ecology', 'eco_density', '星群富集', 'Star nursery', ['eco_time'], -106, 278, 5, 40, 1.7,
     () => '星骸数量上限与密度 +22%，全局星尘收益 +15%。'),
   node('ecology', 'eco_volatile', '裂变红核解码', 'Fission seed', ['eco_time'], 106, 278, 4, 50, 1.8,
-    n => '红核出现率 ' + (7 + 2.5 * n) + '%。击碎后延迟 75 ms 链爆，半径 ' + (165 * (1 + .25 * (n - 1))).toFixed(1) + ' px，伤害 ' + (45 * (1 + .25 * (n - 1))).toFixed(2) + '。'),
+    n => '红核出现率 ' + chanceText(volatileChance(n)) + '。击碎后延迟 75 ms 链爆，半径 ' + (165 * (1 + .25 * (n - 1))).toFixed(1) + ' px，伤害 ' + (45 * (1 + .25 * (n - 1))).toFixed(2) + '。'),
   node('ecology', 'eco_gold', '金辉矿脉', 'Gold vein', ['eco_density'], -106, 407, 4, 80, 1.8,
-    n => '金辉巨晶出现率 ' + (7 + 2.6 * n).toFixed(1) + '%。掉落 22 基础星尘，分为 ' + (n + 3) + ' 枚金芒拾取球。'),
+    n => '金辉巨晶出现率 ' + chanceText(goldChance(n)) + '。掉落 22 基础星尘，分为 ' + (n + 3) + ' 枚金芒拾取球。'),
   node('ecology', 'eco_comet', '暗物质彗星', 'Dark comet', ['eco_volatile', 'eco_gold'], 0, 543, 3, 180, 2,
-    n => '彗星每 ' + [0, 17, 12, 8][n] + ' 秒出现，提前 0.65 秒预警。每颗掉落 38 星尘及 1–3 暗核，平均 ' + [0, 1.54, 1.98, 2.39][n] + ' 暗核。'),
+    cometEffect),
   node('ecology', 'eco_chain_feast', '链爆盛宴', 'Chain feast', ['eco_comet'], 0, 673, 3, 650, 2.2,
     n => '裂变红核爆炸后有 ' + pct(feast[n]) + ' 概率产生不稳定红核残渣，再次引发链爆。', 2),
 
@@ -123,4 +139,3 @@ export function purchaseSkill(save: SaveData, id: string): boolean {
   if (id === 'capstone_big_crunch') save.endless = true
   return true
 }
-

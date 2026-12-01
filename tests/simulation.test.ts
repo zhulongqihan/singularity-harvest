@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Simulation, seededRandom } from '../src/game/simulation'
-import { computePlayerStats } from '../src/game/skills'
+import { SKILLS, computePlayerStats } from '../src/game/skills'
 const frames = (sim: Simulation, count: number) => {
   for (let i = 0; i < count; i++) sim.update(1 / 60)
 }
@@ -95,4 +95,66 @@ it('produces identical outcomes across rendering rates and clamps suspended fram
   }
   expect(run(30)).toEqual(run(60)); expect(run(60)).toEqual(run(120))
   const s = field(); s.update(1000); expect(s.elapsed).toBeCloseTo(.05)
+})
+
+it('preserves coordinates when a hidden viewport reports zero pixels', () => {
+  const s = field()
+  const c = s.spawnCrystal('cyan', 420, 260)!
+  s.resize(0, 0); s.resize(640, 360)
+  expect([s.x, s.y, c.x, c.y]).toEqual([320, 180, 210, 130])
+})
+it('clears targets destroyed by a release on the final playable frame', () => {
+  const s = field()
+  frames(s, 1199)
+  s.crystals = []
+  const c = s.spawnCrystal('cyan', s.x, s.y)!
+  s.collapse(); frames(s, 1)
+  expect(s.phase).toBe('settling')
+  expect(s.crystals).not.toContain(c)
+  frames(s, 27)
+  expect(s.summary()).toMatchObject({ kills: 1, dust: 5 })
+})
+it('bounds overlapping gravity wells during a high-overdrive sweep', () => {
+  const levels = Object.fromEntries(SKILLS.map(node => [node.id, node.maxLevel]))
+  const s = new Simulation(computePlayerStats(levels), 1280, 720, seededRandom(1709), 100, 100)
+  let maxSpeed = 0
+  const peaks = [0, 0, 0, 0, 0]
+  for (let f = 0; s.phase !== 'done'; f++) {
+    const a = f / 60
+    s.setPointer(640 + 600 * Math.sin(a * 2.35), 360 + 314 * Math.cos(a * 1.8))
+    s.setCharging(f % 16 !== 0)
+    s.update(1 / 60)
+    const objects = [s.crystals, s.particles, s.projectiles, s.arcs, s.orbs]
+    objects.forEach((pool, i) => { peaks[i] = Math.max(peaks[i], pool.length) })
+    for (const c of s.crystals) maxSpeed = Math.max(maxSpeed, Math.hypot(c.vx, c.vy))
+    s.drainEvents()
+  }
+  const limits = [180, 450, 120, 40, 140]
+  peaks.forEach((peak, i) => expect(peak).toBeLessThanOrEqual(limits[i]))
+  expect(maxSpeed).toBeLessThanOrEqual(2400.000001)
+})
+
+it('rotates nova beam endpoints and cuts only the sector each beam traverses', () => {
+  const s = field({ wpn_supernova: 1 })
+  for (let i = 0; i < 8; i++) s.spawnCrystal('cyan', s.x + i * 4, s.y)
+  s.collapse(); frames(s, 3)
+  const beam = s.arcs.find(a => a.beam)!
+  const angle = () => Math.atan2(beam.to.y - beam.from.y, beam.to.x - beam.from.x)
+  const initial = angle()
+  const target = (offset: number) => {
+    const c = s.spawnCrystal('gold', s.x + Math.cos(initial + offset) * 450, s.y + Math.sin(initial + offset) * 450)!
+    c.vx = 0; c.vy = 0
+    return c
+  }
+  const inside = target(.19), outside = target(.58)
+  frames(s, 1)
+  expect(inside.hp).toBe(inside.maxHp)
+  frames(s, 11)
+  expect(angle() - initial).toBeCloseTo(.25, 6)
+  expect(inside.hp).toBeLessThanOrEqual(0)
+  expect(outside.hp).toBe(outside.maxHp)
+  frames(s, 8)
+  expect(s.arcs.some(a => a.beam)).toBe(false)
+  expect(angle() - initial).toBeCloseTo(.35, 6)
+  expect(outside.hp).toBe(outside.maxHp)
 })

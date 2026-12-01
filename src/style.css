@@ -69,7 +69,7 @@ dl{display:flex;margin:24px 0;justify-content:space-between;border-block:1px sol
 dt{font-size:11px;color:#a1aab8}
 dd{font:18px var(--mono);margin:7px 0 0}
 .monument{left:7.25vw;top:50%;transform:translateY(-50%);width:min(420px,39vw);padding:0;text-align:left;background:none;border:0;backdrop-filter:none}
-.monument h2{margin:0 0 6px;font-size:clamp(36px,4.3vw,80px);color:#ffdfad;letter-spacing:.06em}
+.monument h2{margin:0 0 6px;font-size:clamp(36px,4.3vw,80px);color:#ffdfad;letter-spacing:.06em;white-space:nowrap}
 .monument>small{font:14px Georgia,serif;letter-spacing:.35em;color:var(--gold)}
 .monument dl{justify-content:flex-start;column-gap:clamp(20px,3.3vw,65px);margin:26px 0}
 .monument dd{font-size:clamp(17px,1.6vw,26px)}
