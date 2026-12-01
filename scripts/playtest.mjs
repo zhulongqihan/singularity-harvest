@@ -2,7 +2,7 @@ import { chromium } from 'playwright'
 import { mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
@@ -29,6 +29,18 @@ const seededLevels={
   eco_time:4,eco_density:5,eco_volatile:4,eco_gold:4,eco_comet:3,eco_chain_feast:2,auto_magnet:4
 }
 try {
+  const offline = await browser.newContext({ offline: true })
+  try {
+    const local = await offline.newPage()
+    local.on('pageerror', e => errors.push(String(e)))
+    await local.goto(pathToFileURL(resolve(root,'index.html')).href, {waitUntil:'commit'})
+    await local.locator('[data-act="launch"]:visible').click()
+    await local.locator('#interface[data-phase="playing"]').waitFor()
+    assert.equal(fileURLToPath(local.url()),resolve(root,'dist/index.html'))
+    console.log('PASS: double-click source index.html and launch with network offline')
+  } finally {
+    await offline.close()
+  }
   await page.addInitScript(()=>{let seed=0x513344;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)})
   await page.goto(url)
   await waitPhase('title')

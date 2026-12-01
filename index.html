@@ -8,5 +8,13 @@
     <link rel="icon" href="./orbit.svg" type="image/svg+xml">
     <title>奇点收割 · SINGULARITY</title>
   </head>
-  <body><main id="app"><canvas id="space" aria-label="引力场"></canvas><div id="interface"></div></main><script type="module" src="/src/main.ts"></script></body>
+  <body>
+    <main id="app"><canvas id="space" aria-label="引力场"></canvas><div id="interface"></div></main>
+    <section id="launch-help" hidden style="position:fixed;inset:0;padding:12vh 8vw;background:#06080f;color:#f3eee6;font:16px/1.8 system-ui">
+      <h1>奇点收割</h1>
+      <p>这个文件夹里还没有离线游戏包。可以直接打开在线版，或在项目目录运行 <code>npm ci</code> 和 <code>npm run build</code> 后刷新。</p>
+      <a style="color:#ffd393" href="https://zhulongqihan.github.io/singularity-harvest/">进入在线试玩 →</a>
+    </section>
+    <script id="local-launch" src="./dist/open-game.js" onerror="document.getElementById('launch-help').hidden=false"></script>
+  </body>
 </html>
