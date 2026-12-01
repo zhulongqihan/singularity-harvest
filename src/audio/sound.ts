@@ -1,4 +1,7 @@
 const PENTATONIC = [0, 2, 4, 7, 9]
+type AmbientScene = 'title' | 'play' | 'tree' | 'paused'
+const roomLevel:Record<AmbientScene,number> = {title:.031,play:.021,tree:.012,paused:0}
+const roomCutoff:Record<AmbientScene,number> = {title:530,play:390,tree:79,paused:79}
 
 export class SoundSystem {
   private context?: AudioContext
@@ -10,6 +13,9 @@ export class SoundSystem {
   }
   private muted = false
   private volume = .42
+  private ambienceEnabled = false
+  private ambienceScene: AmbientScene = 'title'
+  private ambience?: { gain:GainNode; filter:BiquadFilterNode; level:number; oscillators:OscillatorNode[] }
   private lastShatter = -1
   private lastCollect = -1
   private lastLock = -1
@@ -28,6 +34,7 @@ export class SoundSystem {
       this.bus.release.value = .19
       this.bus.connect(this.master).connect(ctx.destination)
       this.master.gain.value = this.muted ? 0 : this.volume
+      this.updateAmbience()
     }
     if (this.context.state === 'suspended') void this.context.resume().catch(() => {})
   }
@@ -36,6 +43,52 @@ export class SoundSystem {
   private updateGain() {
     if (this.master && this.context)
       this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.context.currentTime, .014)
+  }
+  setAmbient(enabled:boolean) {
+    this.ambienceEnabled=enabled
+    this.updateAmbience()
+  }
+  setAmbientScene(scene:AmbientScene) {
+    this.ambienceScene=scene
+    if(scene==='paused')this.charge(false)
+    this.updateAmbience()
+  }
+  private updateAmbience() {
+    const ctx=this.context, bus=this.bus
+    if(!ctx || !bus)return
+    const level=this.ambienceEnabled?roomLevel[this.ambienceScene]:0, t=ctx.currentTime
+    const previous=this.ambience
+    if(previous?.level===level)return
+    if(level===0){
+      if(!previous)return
+      previous.gain.gain.setTargetAtTime(0,t,.06)
+      previous.oscillators.forEach(o=>o.stop(t+.4))
+      this.ambience=undefined
+      return
+    }
+    if(previous){
+      previous.gain.gain.setTargetAtTime(level,t,.4)
+      previous.filter.frequency.setTargetAtTime(roomCutoff[this.ambienceScene],t,.46)
+      previous.level=level
+      return
+    }
+    const base=ctx.createOscillator(),upper=ctx.createOscillator(),breath=ctx.createOscillator()
+    const gain=ctx.createGain(),balance=ctx.createGain(),amplitude=ctx.createGain(),depth=ctx.createGain()
+    const filter=ctx.createBiquadFilter()
+    filter.type='lowpass';filter.Q.value=.55
+    filter.frequency.setValueAtTime(roomCutoff[this.ambienceScene],t)
+    // A quiet open fifth with an eight-second breathing cycle. The LFO only
+    // modulates gain. It never feeds a subsonic signal to the output bus.
+    base.frequency.value=55;upper.type='triangle';upper.frequency.value=82.49;breath.frequency.value=.125
+    balance.gain.value=.31;amplitude.gain.value=.68;depth.gain.value=.29
+    base.connect(amplitude);upper.connect(balance).connect(amplitude)
+    breath.connect(depth).connect(amplitude.gain)
+    amplitude.connect(filter).connect(gain).connect(bus)
+    gain.gain.setValueAtTime(0,t);gain.gain.setTargetAtTime(level,t,.54)
+    const oscillators=[base,upper,breath]
+    base.onended=()=>{for(const n of [...oscillators,balance,amplitude,depth,filter,gain])n.disconnect()}
+    oscillators.forEach(o=>o.start(t))
+    this.ambience={gain,filter,level,oscillators}
   }
   charge(active: boolean) {
     const ctx = this.context
@@ -146,6 +199,12 @@ export class SoundSystem {
     this.tone(190,46,.16,.105,0,'triangle')
     const weight = .028 + Math.min(captured,25) * .002
     ;[0,7,14].forEach((n,i) => this.tone(196 * 2**(n/12),195 * 2**(n/12), .48 + i*.12, weight, i*.028))
+  }
+  focusedCollapse() {
+    this.tone(114,39,.32,.29,0,'sine',.009)
+    this.tone(440,660,.25,.075,.023,'triangle')
+    this.tone(659.25,880,.39,.060,.057)
+    this.tone(1318.5,1320,.56,.023,.09)
   }
   shatter(combo: number) {
     if (!this.context) return

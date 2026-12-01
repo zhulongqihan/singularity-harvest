@@ -86,6 +86,18 @@ export function lightning(c:Ctx,arc:LightningArc,time:number) {
 }
 export function shockwave(c:Ctx,w:Shockwave) {
   const life=Math.max(0,Math.min(1,w.life/w.maxLife)),age=1-life,r=Math.max(.5,w.radius)
+  if(w.kind==='focused'){
+    c.globalAlpha=life**1.30
+    ring(c,w.x,w.y,r,'#9afff5',1.3+life*2)
+    ring(c,w.x,w.y,r*.95,'#ffdc94',1.3+life)
+    c.globalAlpha=life**2*.29
+    ring(c,w.x,w.y,r,'#71f5ef',8+life*7)
+    if(age<.40){
+      c.globalAlpha=1-age/.40
+      star(c,w.x,w.y,18+life*51,'#fff0c1',Math.PI/4)
+    }
+    return
+  }
   if(w.kind==='volatile'){
     const g=Math.round(70+68*age),b=Math.round(104-43*age)
     const color='rgb(255,'+g+','+b+')'

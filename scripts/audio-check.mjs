@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const temp = resolve(root,'output/audio-check/temp')
+await mkdir(temp,{recursive:true})
+for (const key of ['TEMP','TMP','TMPDIR'])process.env[key]=temp
 const browserCache = resolve(root, 'output/test-browsers')
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(browserCache)) process.env.PLAYWRIGHT_BROWSERS_PATH = browserCache
 const playwright = await import('playwright')
@@ -14,7 +17,7 @@ if (!names.length) names.push('chromium', 'firefox', 'webkit')
 for (const name of names) assert(['chromium', 'firefox', 'webkit'].includes(name), 'Unknown browser ' + name)
 
 const server = await createServer({
-  root, configFile: false, logLevel: 'error',
+  root, configFile: false, cacheDir:resolve(root,'output/audio-check/vite'),logLevel: 'error',
   server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [{
     name: 'audio-test-page',
@@ -93,6 +96,8 @@ async function measure() {
     await new Promise(resolve => {
       button.onclick = () => {
         sound.unlock(); sound.charge(true); sound.updateCharge(16, 3); sound.collect(22)
+        sound.setAmbient(true); sound.setAmbientScene('tree'); sound.focusedCollapse()
+        sound.setAmbientScene('paused'); sound.setAmbient(false)
         sound.charge(false); sound.purchase(5, true); sound.endgame(); resolve()
       }
       button.dataset.ready = 'true'
@@ -175,20 +180,39 @@ async function measure() {
       Math.abs(r.end - r.time - .06) < .001 && r.floor <= .0001 && r.level <= .059 &&
       batches[i].every(n => Math.abs(n.stop - r.time - .065) < .001)),
       'release envelope exceeded attack level or missed its 60 ms fade: ' + JSON.stringify(trace.releases))
-    const liveResult = { releaseMs: 60, sampleRate: live.sampleRate, collect, lock, cutoffHz: [160, 1400], chargeReleaseCycles: batches.length }
+    const beforeBreath=trace.notes.length
+    synth.setAmbient(true);synth.setAmbient(true);synth.setAmbientScene('tree')
+    const ambientVoices=trace.notes.slice(beforeBreath)
+    check(ambientVoices.length===3,'duplicate ambient voices on a repeated enable or phase change')
+    check(trace.cutoffs.slice(-2).join(',')==='530,79','tree did not close the ambient lowpass')
+    synth.charge(true)
+    const pausedCharge=trace.notes.slice(beforeBreath+3)
+    synth.setAmbientScene('paused');synth.setAmbientScene('paused')
+    await sleep(510)
+    check(ambientVoices.every(n=>n.ended)&&pausedCharge.length===3&&pausedCharge.every(n=>n.ended),
+      'pause left a breathing drone or charge voice running')
+    synth.setAmbientScene('play')
+    check(trace.notes.length===beforeBreath+9,'resume did not restore exactly one breathing layer')
+    synth.setAmbient(false)
+    const liveResult = { releaseMs: 60, sampleRate: live.sampleRate, collect, lock, cutoffHz: [160, 1400],
+      chargeReleaseCycles: batches.length, pausedAmbientAndChargeVoices:ambientVoices.length+pausedCharge.length }
     await live.close()
     live = undefined
 
-    async function render(seconds, trigger) {
+    async function render(seconds, trigger, cutBus=false) {
       const rate = 44100
       const offline = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate)
       const { notes } = observe(offline)
+      let compressor
+      const createCompressor=offline.createDynamicsCompressor.bind(offline)
+      offline.createDynamicsCompressor=()=>{compressor=createCompressor();return compressor}
       // Only the context supplied to the public constructor changes. The
       // complete production graph mixes into the native offline destination.
       window.AudioContext = function () { return offline }
       const sound = new SoundSystem()
       sound.unlock()
       trigger(sound)
+      if(cutBus)compressor.disconnect()
       const buffer = await offline.startRendering()
       const pcm = buffer.getChannelData(0)
       const rms = (a, b) => {
@@ -197,7 +221,19 @@ async function measure() {
         for (let n = start; n < end; n++) energy += pcm[n] ** 2
         return Math.sqrt(energy / (end - start))
       }
-      return { notes, rms }
+      // Window the native PCM before comparing a partial to the fundamental.
+      // This makes the comparison independent of scene gain and master volume.
+      const magnitude=hz=>{
+        let re=0,im=0
+        for(let i=0;i<rate;i++){
+          const hann=.5-.5*Math.cos(2*Math.PI*i/rate)
+          const phase=2*Math.PI*i*hz/rate
+          const sample=pcm[2*rate+i]*hann
+          re+=sample*Math.cos(phase);im+=sample*Math.sin(phase)
+        }
+        return Math.hypot(re,im)
+      }
+      return { notes, rms, magnitude }
     }
     const purchase = await render(.8, s => s.purchase(2))
     const maxed = await render(.8, s => s.purchase(2, true))
@@ -217,8 +253,30 @@ async function measure() {
       'endgame PCM timing failed: ' + JSON.stringify({ rise, silence, chord, after }))
     check(voices.length === 6 && voices[0].start > 3.2 && voices.every(n => Math.abs(n.stop - 4.01) < .002),
       'endgame chord schedule')
+    async function room(scene,volume=.42,muted=false) {
+      const buffer=await render(4,s=>{s.setVolume(volume);s.setMuted(muted);s.setAmbient(true);s.setAmbientScene(scene)})
+      return buffer.rms(2.5,3.5)
+    }
+    const ambient={title:await room('title'),tree:await room('tree'),muted:await room('title',.42,true),
+      quarterVolume:await room('title',.105),paused:await room('paused')}
+    check(ambient.title>.001&&ambient.tree<ambient.title*.65&&ambient.tree>.0003&&ambient.muted<1e-7&&ambient.paused<1e-7,
+      'ambient scene or mute mix failed: '+JSON.stringify(ambient))
+    check(Math.abs(ambient.quarterVolume/ambient.title-.25)<.02,'master volume did not scale ambience')
+    const partial={}
+    for(const scene of ['play','tree']){
+      const signal=await render(3.1,s=>{s.setAmbient(true);s.setAmbientScene(scene)})
+      partial[scene]=signal.magnitude(247.47)/signal.magnitude(55)
+    }
+    check(partial.play>.003&&partial.tree<partial.play*.35,'tree timbre did not soften independently of its gain')
+    const focused=await render(.8,s=>s.focusedCollapse())
+    check(focused.notes.length===4&&focused.notes[0].endHz<focused.notes[0].hz&&
+      focused.notes[1].endHz>focused.notes[1].hz&&focused.rms(.04,.19)>.007&&focused.rms(.72,.79)<1e-5,
+      'focused-collapse transient, upward harmonic or release is missing')
+    const busCut=await render(1,s=>{s.setAmbient(true);s.focusedCollapse()},true)
+    check(busCut.rms(.05,.99)<1e-7,'ambience or focused-collapse bypassed compressor')
     return { live: liveResult, purchaseVoices: [purchase.notes.length, maxed.notes.length],
-      ending: { chordVoices: voices.length, chordStart: voices[0].start, rms: { rise, silence, chord, after } } }
+      ending: { chordVoices: voices.length, chordStart: voices[0].start, rms: { rise, silence, chord, after } },
+      ambientRms:ambient,ambientHarmonicRatio:partial,focusedCollapseVoices:focused.notes.length, compressorCutRms:busCut.rms(.05,.99) }
   } finally {
     if (live && live.state !== 'closed') await live.close()
     window.AudioContext = Audio
@@ -243,7 +301,7 @@ async function mainWiring(browser, base) {
       }
       localStorage.setItem(SAVE_KEY, JSON.stringify(save))
       window.gameAudioCalls = []
-      for (const name of ['collect', 'purchase', 'endgame']) {
+      for (const name of ['collect', 'purchase', 'endgame','setAmbient','setAmbientScene','focusedCollapse']) {
         const original = SoundSystem.prototype[name]
         SoundSystem.prototype[name] = function (...args) {
           window.gameAudioCalls.push({ name, args })
@@ -259,6 +317,16 @@ async function mainWiring(browser, base) {
     await page.mouse.move(640, 360); await page.mouse.down(); await page.waitForTimeout(240); await page.mouse.up()
     await page.waitForFunction(() => window.gameAudioCalls.some(c => c.name === 'collect' && c.args[0] > 0))
     const dustCalls = await page.evaluate(() => window.gameAudioCalls.filter(c => c.name === 'collect').length)
+    await page.keyboard.press('Escape')
+    await page.locator('[data-act=resume]').waitFor()
+    const ambient=page.locator('[data-ambience]')
+    const prior=await ambient.isChecked()
+    await ambient.setChecked(!prior)
+    await page.locator('[data-act=resume]').click()
+    const pauseWiring=await page.evaluate(()=>window.gameAudioCalls.filter(c=>c.name==='setAmbientScene').map(c=>c.args[0]))
+    assert(pauseWiring.includes('paused') && pauseWiring.at(-1)==='play','pause/resume ambience wiring')
+    const toggled=await page.evaluate(()=>window.gameAudioCalls.filter(c=>c.name==='setAmbient').at(-1)?.args[0])
+    assert.equal(toggled,!prior)
     await enter(true)
     await page.locator('[data-act=tree]:visible').click()
     await page.locator('[data-node=core_wake]').click()
@@ -271,7 +339,7 @@ async function mainWiring(browser, base) {
     assert.deepEqual(buys, [[5, true], [1, true]])
     assert.equal(endings, 1)
     assert.deepEqual(errors, [])
-    return { dustCalls, purchase: buys, endgames: endings }
+    return { dustCalls, purchase: buys, endgames: endings,pauseScenes:pauseWiring,ambientPreference:toggled }
   } finally { await page.close() }
 }
 

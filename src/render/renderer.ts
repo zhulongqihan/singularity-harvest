@@ -2,12 +2,15 @@ import type { Crystal, Point } from '../game/entities'
 import type { Simulation } from '../game/simulation'
 import { makeAccretionPlate } from './accretion'
 import { deepSpace, supernovaRemnant } from './deepSpace'
+import { anomalyField } from './anomaly'
 import { anticipation, chargeProgress, comboPreview, floatingLabels, lightning, shockwave } from './combatFeedback'
 import { spacetimeGrid } from './spacetimeGrid'
 
 const TAU = Math.PI * 2
 const hues = { cyan: '#4df0ff', gold: '#ffd15c', volatile: '#ff4668', comet: '#c86bff' }
 const spriteRadius = { cyan: 9, gold: 14, volatile: 11, comet: 16 }
+let accretionPlate: HTMLCanvasElement | undefined
+let remnantPlate: HTMLCanvasElement | undefined
 
 function disk(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string) {
   ctx.fillStyle=fill
@@ -42,13 +45,14 @@ export class Renderer {
   private readonly plate: HTMLCanvasElement
   private readonly bloom: HTMLCanvasElement
   private sky!: HTMLCanvasElement
-  private remnant?: HTMLCanvasElement
+  private parallax={x:0,y:0,targetX:0,targetY:0,last:0}
+  private readonly reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)')
   private w=1
   private h=1
   private dpr=0
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement,private fixedSize?:{width:number;height:number}) {
     this.ctx=canvas.getContext('2d',{alpha:false})!
-    this.plate=makeAccretionPlate()
+    this.plate=accretionPlate??=makeAccretionPlate()
     this.bloom=document.createElement('canvas')
     this.bloom.width=490;this.bloom.height=325
     const b=this.bloom.getContext('2d')!
@@ -56,8 +60,9 @@ export class Renderer {
     this.resize()
   }
   resize() {
-    const w=this.canvas.clientWidth||window.innerWidth,h=this.canvas.clientHeight||window.innerHeight
-    const dpr=Math.min(2.5,window.devicePixelRatio||1)
+    const w=this.fixedSize?.width??(this.canvas.clientWidth||window.innerWidth)
+    const h=this.fixedSize?.height??(this.canvas.clientHeight||window.innerHeight)
+    const dpr=this.fixedSize?1:Math.min(2.5,window.devicePixelRatio||1)
     if(w===this.w&&h===this.h&&dpr===this.dpr)return
     this.w=w;this.h=h;this.dpr=dpr
     this.canvas.width=Math.round(w*dpr);this.canvas.height=Math.round(h*dpr)
@@ -72,11 +77,11 @@ export class Renderer {
     c.drawImage(sprite,x-r,y-r,r*2,r*2)
     c.globalAlpha=prev
   }
-  private skyFrame() {
+  private skyFrame(dx=0,dy=0,pad=0) {
     const c=this.ctx
     c.setTransform(this.dpr,0,0,this.dpr,0,0)
     c.globalAlpha=1;c.globalCompositeOperation='source-over'
-    c.drawImage(this.sky,0,0,this.w,this.h)
+    c.drawImage(this.sky,-pad+dx,-pad+dy,this.w+pad*2,this.h+pad*2)
   }
   backdrop(_time: number) { this.skyFrame() }
   private blackHole(x:number,y:number,scale:number) {
@@ -86,10 +91,19 @@ export class Renderer {
     c.drawImage(this.bloom,x-w/2,y-h/2,w,h)
     c.globalAlpha=1;c.globalCompositeOperation='source-over'
   }
+  setParallax(nx:number,ny:number) {
+    this.parallax.targetX=14*Math.max(-1,Math.min(1,Number.isFinite(nx)?nx:0))
+    this.parallax.targetY=14*Math.max(-1,Math.min(1,Number.isFinite(ny)?ny:0))
+  }
   title(time: number) {
-    this.skyFrame()
+    const p=this.parallax
+    const blend=1-Math.exp(-7*Math.min(.08,Math.max(0,time-p.last)))
+    p.last=time
+    p.x+=(p.targetX-p.x)*blend;p.y+=(p.targetY-p.y)*blend
+    const dx=this.reducedMotion.matches?0:p.x,dy=this.reducedMotion.matches?0:p.y
+    this.skyFrame(-dx*.36,-dy*.36,7)
     const c=this.ctx, portrait=this.w/this.h<.95
-    const x=this.w*(portrait?.55:.69),y=this.h*(portrait?.29:.48)
+    const x=this.w*(portrait?.55:.69)+dx,y=this.h*(portrait?.29:.48)+dy
     const scale=portrait?this.w/570:Math.min(this.w/1150,this.h/605)
     c.save();c.translate(x,y)
     c.rotate(-.25)
@@ -156,6 +170,12 @@ export class Renderer {
         points.push({x:Math.cos(a)*rr,y:Math.sin(a)*rr})
       }
     }
+    // Every emulsion carries the same clipped corner. Keep it in object
+    // space so the tell rotates with the fragment instead of tracking the HUD.
+    const tip=points[0],before=points[points.length-1],after=points[1]
+    const cutA={x:tip.x+(before.x-tip.x)*.30,y:tip.y+(before.y-tip.y)*.30}
+    const cutB={x:tip.x+(after.x-tip.x)*.30,y:tip.y+(after.y-tip.y)*.30}
+    points.splice(0,1,cutA,cutB)
     path(c,points,true);c.fillStyle=flash?'#efffff':type==='cyan'?'#14596c':type==='gold'?'#89601c':type==='comet'?'#743799':'#8b2239';c.fill()
     c.strokeStyle=flash?'white':col;c.lineWidth=1.35;c.stroke()
     const inner=points.map(p=>({x:p.x*.52-r*.08,y:p.y*.52-r*.12}))
@@ -166,6 +186,8 @@ export class Renderer {
       c.fillStyle=col+(i%3===0?'8d':i%3===1?'38':'0a');c.fill()
       c.beginPath();c.moveTo(points[i].x,points[i].y);c.lineTo(inner[i].x,inner[i].y);c.strokeStyle=col+'91';c.stroke()
     }
+    c.beginPath();c.moveTo(cutA.x,cutA.y);c.lineTo(cutB.x,cutB.y)
+    c.strokeStyle='#f2f2db';c.lineWidth=1;c.stroke()
     if(cracked){
       path(c,[{x:-r*.6,y:-r*.5},{x:-r*.12,y:-r*.34},{x:-r*.22,y:0},{x:r*.14,y:r*.12},{x:r*.22,y:r*.74}]);c.strokeStyle='#ffedcc';c.stroke()
     }
@@ -202,6 +224,7 @@ export class Renderer {
     const tension=Math.min(1,Math.max(0,count/18))
     const power=sim.charging?Math.min(1.9,.18+sim.chargeTime*.20+tension*1.48):0
     spacetimeGrid(c,sim.width,sim.height,sim,1.0+power*.55,sim.binaries,sim.shockwaves)
+    if(sim.anomaly)anomalyField(c,sim.anomaly,sim.width,sim.height,sim.inFocus,time)
     for(const w of sim.wells) {
       c.globalAlpha=Math.min(1,w.life*3);this.core(w.x,w.y,8,time,0)
     }
@@ -290,8 +313,8 @@ export class Renderer {
       c.save();c.translate(this.w*(portrait?.54:.70),this.h*(portrait?.28:.49))
       c.globalCompositeOperation='lighter'
       this.glow(0,0,r*1.45,'#bc844c',.39)
-      this.remnant??=supernovaRemnant()
-      c.drawImage(this.remnant,-r*1.46,-r*1.084,r*2.92,r*2.168)
+      remnantPlate??=supernovaRemnant()
+      c.drawImage(remnantPlate,-r*1.46,-r*1.084,r*2.92,r*2.168)
       for(let i=0;i<970;i++){
         const phase=(i*.618034+time*.008)%1
         const arm=i%3*TAU/3

@@ -1,17 +1,28 @@
-import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import { existsSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
+import { resolve,dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // A real RAF clock measures frame pacing, separately from synchronous JS time.
 // The saturated fixture is deliberately labelled synthetic; normal gameplay never
 // has to keep every effect pool at its ceiling for the entire recording.
 const localChrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const folder=resolve(root,'output/render-benchmark')
+const temp=resolve(folder,'temp')
+await mkdir(temp,{recursive:true})
+for(const key of ['TMPDIR','TMP','TEMP'])process.env[key]=temp
+const cache=resolve(root,'output/test-browsers')
+if(!process.env.PLAYWRIGHT_BROWSERS_PATH&&existsSync(cache))process.env.PLAYWRIGHT_BROWSERS_PATH=cache
+const {chromium}=await import('playwright')
 const executablePath = process.env.CHROME_PATH || (!existsSync(chromium.executablePath()) && existsSync(localChrome) ? localChrome : undefined)
 const headless=process.env.HEADLESS!=='0'
 const browser = await chromium.launch({headless, executablePath})
 // PLAYTEST_URL points to an existing Vite dev server, which exposes TS modules.
 const external=process.env.PLAYTEST_URL
-const vite = external ? undefined : await createServer({server: {host:'127.0.0.1',port:0},logLevel:'error'})
+const vite = external ? undefined : await createServer({root,configFile:false,cacheDir:resolve(folder,'vite'),
+  server: {host:'127.0.0.1',port:0,hmr:false},logLevel:'error'})
 const errors = []
 try {
   await vite?.listen()
@@ -37,7 +48,17 @@ try {
       const renderer=new Renderer(canvas)
       const random=seededRandom(0x334119)
       const levels=Object.fromEntries(SKILLS.map(n=>[n.id,n.maxLevel]))
-      const sim=new Simulation(computePlayerStats(levels),1920,1080,random,20,12)
+      const sim=new Simulation(computePlayerStats(levels),1920,1080,random,20,12,21)
+      // Start at the actual scheduled anomaly of the seeded run. Stepping into
+      // the event excludes loading and QA shortcut code from the measured RAFs.
+      while(!sim.anomaly&&sim.phase==='active'){
+        const t=sim.elapsed
+        sim.setPointer(960+Math.sin(t*1.6)*615,540+Math.sin(t*2.2)*365)
+        sim.setCharging(t%1.4<1.12)
+        sim.update(1/60);sim.drainEvents()
+      }
+      if(!sim.anomaly)throw Error('Late-game run did not encounter an anomaly')
+      const observedAnomaly=sim.anomaly.kind
       const save=defaultSave()
       Object.assign(save,{levels,runs:20,dust:7850,cores:20,endless:true})
       const hud=new Hud(document.querySelector('#interface'),{})
@@ -92,7 +113,7 @@ try {
       })
       const quantile=(a,q)=>[...a].sort((x,y)=>x-y)[Math.ceil(q*a.length)-1]
       const fmt=v=>Number(v.toFixed(2))
-      return {scenario:saturated?'synthetic capacity stress':'live late-game',frames:frameTimes.length,
+      return {scenario:saturated?'synthetic capacity stress':'live late-game',observedAnomaly,frames:frameTimes.length,
         fps:fmt(1000*frameTimes.length/frameTimes.reduce((a,b)=>a+b,0)),rafMedianMs:fmt(quantile(frameTimes,.5)),
         rafP95Ms:fmt(quantile(frameTimes,.95)),cpuP95Ms:fmt(quantile(cpuTimes,.95)),
         simulationP95Ms:fmt(quantile(stepTimes,.95)),drawSubmitP95Ms:fmt(quantile(renderTimes,.95)),
