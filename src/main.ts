@@ -114,7 +114,8 @@ function updateArchive() {
   if (!entries.length && !medals.length) return
   if (phase==='playing') runEntries.push(...entries)
   const titles = [...entries.map(id=>ARCHIVES.find(a=>a.id===id)!.title),...medals.map(id=>MEDALS.find(m=>m.id===id)!.title)]
-  hud.notify('unlock',entries.length?`底片显影 · ${titles[0]}${titles.length>1?'  +'+(titles.length-1):''}`:`观测勋章 · ${titles[0]}`)
+  const remaining=titles.length>1?'  +'+(titles.length-1):''
+  hud.notify('unlock',`${entries.length?'底片显影':'观测勋章'} · ${titles[0]}${remaining}`)
   hud.unread(save)
   writeSave(save)
 }
