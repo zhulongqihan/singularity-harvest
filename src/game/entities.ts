@@ -25,4 +25,4 @@ export interface FloatingText extends Point {
 }
 export interface Well extends Point { life: number; maxLife: number }
 export interface CometWarning extends Point { life: number; vx: number; vy: number }
-export interface SimEvent { anomaly?: AnomalyKind; type: 'anomalyStart' | 'anomalyEnd' | 'focusedCollapse' | 'anticipation' | 'charge' | 'release' | 'collapse' | 'shatter' | 'comet' | 'collect' | 'end'; value: number }
+export interface SimEvent { anomaly?: AnomalyKind; manual?: boolean; type: 'anomalyStart' | 'anomalyEnd' | 'focusedCollapse' | 'anticipation' | 'charge' | 'release' | 'collapse' | 'shatter' | 'comet' | 'collect' | 'end'; value: number }

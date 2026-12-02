@@ -4,15 +4,17 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
+import { checkFlightInput } from './input-check.mjs'
 
 const file = fileURLToPath(import.meta.url)
 const root = resolve(dirname(file), '..')
-const key = 'singularity-harvest:v1'
+const key = 'singularity-harvest:save'
 const viewports = [
   { width:1280, height:720 },
   { width:1920, height:1080 },
   { width:2560, height:1080 },
   { width:390, height:844 },
+  { width:844, height:390 },
 ]
 const firstSave = { version:1, runs:3, levels:{core_wake:1}, muted:true, bestCombo:1 }
 const count = 8
@@ -34,6 +36,18 @@ async function launch(page,save) {
       setTarget.call(this,x,y)
       Object.assign(window.hudObservation,{run:this,x,y,calls:window.hudObservation.calls + 1})
     }
+    const paint=CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText=function(label,...args) {
+      const {run}=window.hudObservation
+      if(run && this.canvas.id==='space' && /^×[\d.]+ · \d+ 颗$/.test(label)) {
+        const matrix=this.getTransform()
+        const font=Number(this.font.match(/([\d.]+)px/)?.[1])
+        const cssHeight=font*Math.hypot(matrix.c,matrix.d)*this.canvas.clientHeight/this.canvas.height
+        const expected='×'+run.projectedCombo.toFixed(1)+' · '+String(run.effectiveCaptured).padStart(2,'0')+' 颗'
+        window.hudObservation.preview={label,expected,cssHeight}
+      }
+      return paint.call(this,label,...args)
+    }
   })
   await page.locator('[data-act=launch]').click()
   await phase(page,'playing')
@@ -42,13 +56,15 @@ async function launch(page,save) {
 async function checkTarget(page,viewport,minCalls,stage) {
   await page.waitForFunction(({width,height,minCalls}) => {
     const ob = window.hudObservation
-    return ob.calls >= minCalls && ob.run.width === width && ob.run.height === height
+    const scale=Math.sqrt(width*height/(1280*720))
+    return ob.calls>=minCalls && Math.abs(ob.run.width-width/scale)<1e-7 && Math.abs(ob.run.height-height/scale)<1e-7
   }, {...viewport,minCalls})
   const {actual,expected} = await page.evaluate(() => {
-    const {x,y}=window.hudObservation
+    const {x,y,run}=window.hudObservation
     const dust=document.querySelector('[data-field=dust]').getBoundingClientRect()
     const field=document.querySelector('#space').getBoundingClientRect()
-    return {actual:[x,y],expected:[dust.left+dust.width/2-field.left,dust.top+dust.height/2-field.top]}
+    return {actual:[x*field.width/run.width,y*field.height/run.height],
+      expected:[dust.left+dust.width/2-field.left,dust.top+dust.height/2-field.top]}
   })
   assert(Math.hypot(actual[0]-expected[0],actual[1]-expected[1]) <= .5,
     stage+' target mismatch at '+JSON.stringify(viewport)+': '+actual+' vs '+expected)
@@ -139,29 +155,37 @@ export async function runHudChecks(browser) {
   try {
     await server.listen()
     const {port}=server.httpServer.address()
-    context=await browser.newContext({viewport:viewports[0]})
+    context=await browser.newContext({viewport:viewports[0],hasTouch:true})
     const page=await context.newPage()
+    const touch=await context.newCDPSession(page)
     const errors=[]
     page.on('pageerror',e=>errors.push(String(e)))
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
     await page.goto('http://127.0.0.1:'+port+'/')
+    await launch(page,{...firstSave,runs:0})
+    await checkFlightInput(page,touch)
     for(let i=0;i<viewports.length;i++) {
       const before=viewports[i], after=viewports[(i+1)%viewports.length]
       await page.setViewportSize(before)
       await launch(page,firstSave)
       const entry=await checkTarget(page,before,1,'launch')
-      const aim = await page.evaluate(() => {
-        const run=window.hudObservation.run, canvas=document.querySelector('#space')
-        const box=canvas.getBoundingClientRect(), x=Math.floor(box.width/2), y=Math.floor(box.height/2)
-        function point(kind) {
-          canvas.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:42,pointerType:kind,
-            clientX:box.left+x, clientY:box.top+y}))
-          return [run.target.x,run.target.y]
-        }
-        return {mouse:point('mouse'), touch:point('touch'), x, y}
+      const projectedAim=()=>page.evaluate(()=>{
+        const run=window.hudObservation.run, box=document.querySelector('#space').getBoundingClientRect()
+        return [run.target.x*box.width/run.width+box.left, run.target.y*box.height/run.height+box.top]
       })
-      assert.deepEqual(aim.mouse,[aim.x,aim.y],'mouse uses actual pointer position')
-      assert.deepEqual(aim.touch,[aim.x,aim.y-34],'touch aims 34 CSS pixels above the finger')
+      const x=Math.floor(before.width/2), y=Math.floor(before.height/2)
+      await page.mouse.move(x,y)
+      let aim=await projectedAim()
+      assert(Math.hypot(aim[0]-x,aim[1]-y)<=1,'mouse aims in screen coordinates')
+      await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+      await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+8,y:y+8}]})
+      aim=await projectedAim()
+      assert(Math.hypot(aim[0]-x-8,aim[1]-y-8+34)<=1,'touch aims 34 CSS pixels above the finger')
+      await page.waitForFunction(()=>window.hudObservation.preview)
+      const preview=await page.evaluate(()=>window.hudObservation.preview)
+      assert.equal(preview.label,preview.expected,'painted prediction agrees with the simulation')
+      assert(Math.abs(preview.cssHeight-14)<=.1,'painted prediction stays at 14 CSS pixels')
+      await touch.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]})
       const calls=await page.evaluate(()=>window.hudObservation.calls)
       await page.setViewportSize(after)
       const resized=await checkTarget(page,after,calls+1,'resize')
@@ -208,7 +232,7 @@ export async function runHudChecks(browser) {
     }
     await checkAtlasCenter(page)
     assert.deepEqual(errors,[])
-    console.log('PASS HUD: 4 launch + 4 resize targets, 4 personal-record cases, 2 consecutive overdrive tiers, 0 console / page errors.')
+    console.log('PASS HUD: 5 launch + 5 resize targets, 4 personal-record cases, 2 consecutive overdrive tiers, 0 console / page errors.')
   } finally {
     try {await context?.close()} finally {await server.close()}
   }

@@ -1,11 +1,12 @@
 import { SKILLS, canPurchaseSkill, getNodeCost, getVisibleNodes, isUnlocked } from '../game/skills'
 import type { SaveData, SkillBranch, SkillNodeDef } from '../game/types'
 import { selectTier } from '../game/archive'
+import { catalystPreview, flightAdvice, nextCometNode } from '../game/coreProgress'
 import { overdriveBonuses } from '../game/simulation'
 import { icon } from './icons'
 import './tree.css'
 
-type TreeActions = { onPurchase: (id: string) => boolean; onLaunch: () => void; onTierChange?: (tier:number)=>void }
+type TreeActions = { onViewCoreCost?: () => void; onPurchase: (id: string) => boolean; onLaunch: () => void; onTierChange?: (tier:number)=>void }
 const sectors: Record<SkillBranch, string> = {
   core: '源点', gravity: '引力奇点', weapon: '吸积武装', ecology: '星域生态', automation: '自动收割',
 }
@@ -74,6 +75,8 @@ const marks = chartMarks()
 export class SkillTreeView {
   private save?: SaveData
   private selected = 'grav_horizon'
+  private previewedNode?: string
+  private followingCorePath = false
   private scale = 1
   private panX = 0
   private panY = 0
@@ -153,12 +156,27 @@ export class SkillTreeView {
       const id = el.closest<SVGGElement>('[data-node]')?.dataset.node
       if (id && !this.dragged) {
         if (e.detail <= 1) this.purchasedOnFirstClick = false
-        if (this.selected !== id) this.select(id)
+        if (this.previewedNode !== id || this.selected !== id) {
+          this.followingCorePath=false
+          this.select(id,true)
+          this.previewedNode = id
+        }
         else if (!this.purchasedOnFirstClick) this.purchasedOnFirstClick = this.buy()
       }
       const act = el.closest<HTMLElement>('[data-map]')?.dataset.map
       if (act === 'buy' && e.detail <= 1) this.buy()
-      if (act === 'capstone') this.locate('capstone_big_crunch')
+      if (act === 'capstone') {
+        this.followingCorePath=false
+        this.locate('capstone_big_crunch',true)
+      }
+      if (act === 'core-path' && this.save) {
+        const next = nextCometNode(this.save.levels)
+        if (next) {
+          this.followingCorePath=true
+          this.locate(next.id,true)
+          this.world.querySelector<SVGGElement>('[data-node="'+next.id+'"]')?.focus({preventScroll:true})
+        }
+      }
       if (act === 'center') this.center()
       if (act === 'in') this.zoom(this.scale * 1.25)
       if (act === 'out') this.zoom(this.scale / 1.25)
@@ -175,7 +193,7 @@ export class SkillTreeView {
     this.map.addEventListener('keydown', e => {
       const id = (e.target as Element).closest<SVGGElement>('[data-node]')?.dataset.node
       if ((e.key === 'Enter' || e.key === ' ') && id) {
-        e.preventDefault(); e.stopPropagation(); this.select(id)
+        e.preventDefault(); e.stopPropagation(); this.followingCorePath=false; this.select(id,true)
         this.inspector.querySelector('button')?.focus()
       }
     })
@@ -183,6 +201,8 @@ export class SkillTreeView {
   }
 
   show(save:SaveData) {
+    this.previewedNode = undefined
+    this.followingCorePath=false
     this.host.hidden = false
     if (!getVisibleNodes(save.levels).some(n => n.id === this.selected)) this.selected='grav_horizon'
     this.refresh(save)
@@ -351,18 +371,23 @@ export class SkillTreeView {
     }
     return true
   }
-  private locate(id:string) {
+  private locate(id:string, intentional=false) {
     this.stopCenter()
     const node=nodeById.get(id)!
     this.panX=-node.x*this.scale; this.panY=-node.y*this.scale
-    this.position(); this.select(id)
+    this.position(); this.select(id,intentional)
   }
-  private select(id:string) {
+  private select(id:string, intentional=false) {
+    this.previewedNode = undefined
     this.selected=id
     this.tip.hidden=true
     this.world.querySelector('.selected')?.classList.remove('selected')
     this.world.querySelector(`[data-node="${id}"]`)?.classList.add('selected')
     this.details()
+    if (intentional && this.save) {
+      const node = nodeById.get(id)!, level = this.save.levels[id] || 0
+      if (node.baseCores && level < node.maxLevel) this.actions.onViewCoreCost?.()
+    }
   }
   private hover(e:PointerEvent) {
     const id=(e.target as Element).closest<SVGGElement>('[data-node]')?.dataset.node
@@ -384,6 +409,9 @@ export class SkillTreeView {
     const cost=getNodeCost(n,level), full=level>=n.maxLevel, open=isUnlocked(n,s.levels)
     const afford=s.dust>=cost.dust && s.cores>=cost.cores
     const state=full?'已达上限':!open?'前置节点未点亮':!afford?'资源不足':level?'升级节点':'点亮节点'
+    const short = !full && cost.cores > s.cores
+    const path = short || this.followingCorePath ? nextCometNode(s.levels) : undefined
+    const preview = catalystPreview(s,n)
     const missing=n.parents.filter(id=>!s.levels[id])
     const requirement = n.requiredParents
       ? `顶层分支已点亮 ${n.parents.length - missing.length} / ${n.parents.length} · ${n.parents.map(id=>nodeById.get(id)!.name).join('、')} 中至少需要 ${n.requiredParents} 项。`
@@ -395,6 +423,10 @@ export class SkillTreeView {
       ${diagram(n)}<div class="atlas-node-title"><h2>${n.name}</h2><span>${n.english}</span></div>
       <div class="atlas-pips" aria-hidden="true">${Array.from({length:n.maxLevel},(_,i)=>`<i class="${i<level?'on':''}"></i>`).join('')}</div>
       <p class="atlas-effect">${n.effect(Math.min(n.maxLevel,level+1))}</p>
+      ${n.id==='capstone_big_crunch' && full ? '<p class="atlas-advice">开屏设置中可重看最后曝光。</p>' : `<p class="atlas-advice">${n.id==='capstone_big_crunch'?'最后曝光':'下一航次'} · ${flightAdvice[n.id]}</p>`}
+      ${short ? `<div class="core-path">暗核尚缺 ${cost.cores - s.cores} 枚。击碎暗物质彗星获得。${path ? `<button type="button" data-map="core-path">定位 · ${path.name}</button>` : '看到紫色预警后，迎向彗星来路。'}</div>` : ''}
+      ${!short && this.followingCorePath && path ? `<div class="core-path">${path.id===n.id ? '点亮此节点，继续显影彗星路径。' : `追踪彗星路径 <button type="button" data-map="core-path">定位 · ${path.name}</button>`}</div>` : ''}
+      ${preview ? `<p class="atlas-catalyst">${preview}</p>` : ''}
       <p class="atlas-flavor">${n.flavor}</p>
       ${requirement && !full?`<p class="atlas-req">${requirement}</p>`:''}`
     const price=this.inspector.querySelector<HTMLElement>('.atlas-price')!

@@ -136,7 +136,10 @@ export function purchaseSkill(save: SaveData, id: string): boolean {
   save.levels[id] = level + 1
   save.dust -= cost.dust
   save.cores -= cost.cores
-  if (id === 'capstone_big_crunch') save.endless = true
+  if (id === 'capstone_big_crunch') {
+    save.endless = true
+    save.endingExposure = {stage:'shutter', elapsed:0}
+  }
   return true
 }
 

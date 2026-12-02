@@ -182,3 +182,11 @@
   .has-tier .atlas-bank {margin-right:52px}
 }
 
+
+.atlas-advice,.atlas-catalyst,.core-path {margin:7px 0;font-size:12px;line-height:1.55;color:#b7d4d6}
+.core-path,.atlas-catalyst {color:#d5b9eb}
+.atlas .core-path button {display:inline-block;margin:4px 0 0 5px;padding:4px 8px;border:1px solid #78658b;background:#292537;color:#ead7fe;font-size:12px}
+@media(max-width:700px){
+  .atlas-advice,.core-path,.atlas-catalyst {grid-column:1 / -1;margin:2px 0}
+  .atlas-inspector {max-height:45dvh}
+}

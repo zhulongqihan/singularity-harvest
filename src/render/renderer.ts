@@ -217,9 +217,11 @@ export class Renderer {
   play(sim:Simulation,time:number) {
     this.skyFrame()
     const c=this.ctx
-    c.save();c.scale(this.w/sim.width,this.h/sim.height)
-    const shake=Math.min(sim.shake,11)
-    c.translate(Math.sin(time*142)*shake,Math.cos(time*171)*shake*.72)
+    const scaleX=this.w/sim.width, scaleY=this.h/sim.height
+    c.save();c.scale(scaleX,scaleY)
+    const shake=this.reducedMotion.matches ? 0 : Math.min(sim.shake,11)
+    const shakeX=Math.sin(time*142)*shake, shakeY=Math.cos(time*171)*shake*.72
+    c.translate(shakeX,shakeY)
     const count=sim.effectiveCaptured, combo=sim.projectedCombo
     const tension=Math.min(1,Math.max(0,count/18))
     const power=sim.charging?Math.min(1.9,.18+sim.chargeTime*.20+tension*1.48):0
@@ -285,13 +287,16 @@ export class Renderer {
     for(const w of sim.shockwaves)shockwave(c,w)
     c.globalAlpha=1;c.globalCompositeOperation='source-over'
     for(const w of sim.warnings){
-      c.save();c.translate(Math.max(20,Math.min(sim.width-20,w.x)),Math.max(26,Math.min(sim.height-26,w.y)));c.rotate(Math.atan2(w.vy,w.vx))
+      c.save();c.translate(Math.max(20/scaleX,Math.min(sim.width-20/scaleX,w.x)),Math.max(26/scaleY,Math.min(sim.height-26/scaleY,w.y)))
+      c.scale(1/scaleX,1/scaleY);c.rotate(Math.atan2(w.vy*scaleY,w.vx*scaleX))
       this.glow(0,0,27,'#c86bff',.65+Math.sin(time*17)*.28)
       path(c,[{x:-7,y:-7},{x:4,y:0},{x:-7,y:7}]);c.lineWidth=2;c.strokeStyle='#ecbfff';c.stroke();c.restore()
     }
-    if(sim.charging && !sim.implosion)comboPreview(c,sim,sim.width,sim.height,combo,count)
-    floatingLabels(c,sim.texts,sim.width,sim.height)
     c.restore()
+    // Anchor type to the moving world while keeping its size and HUD clearance in CSS pixels.
+    if(sim.charging && !sim.implosion)comboPreview(c,
+      {x:(sim.x+shakeX)*scaleX,y:(sim.y+shakeY)*scaleY},this.w,this.h,combo,count)
+    floatingLabels(c,sim.texts,this.w,this.h,scaleX,scaleY,shakeX,shakeY)
     // The upper edge lies beneath the transparent telemetry strip.
     const upper=c.createLinearGradient(0,0,0,97)
     upper.addColorStop(0,'#040913dc');upper.addColorStop(.55,'#04091390');upper.addColorStop(1,'#04091300')
@@ -302,7 +307,7 @@ export class Renderer {
     }
   }
 
-  endgame(progress:number, time:number) {
+  endgame(progress:number, time:number, shutterLight=0) {
     this.skyFrame()
     const c=this.ctx,x=this.w*.5,y=this.h*.5
     const p=Math.min(1,Math.max(0,progress))
@@ -354,6 +359,11 @@ export class Renderer {
     }
     c.globalCompositeOperation='source-over'
     if(p<.82) this.blackHole(x,y,Math.min(this.w/1000,this.h/650)*(.92-infall*.76))
+    if(shutterLight>0){
+      const ring=Math.min(this.w,this.h)*(.19-shutterLight*.065)
+      this.glow(x,y,ring*2.5,'#f9bb76',shutterLight*.38)
+      ellipse(c,x,y,ring,ring*.44,-.25,0,TAU,'rgba(255,226,173,'+shutterLight*.85+')',2)
+    }
     const wave=Math.max(0,(p-.79)/.21)
     if(wave>0){
       this.glow(x,y,Math.max(10,radius*wave*2.7),'#ffe1ad',1)

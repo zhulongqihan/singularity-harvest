@@ -1,0 +1,18 @@
+.save-notice {
+  position: fixed; z-index: 10; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; padding: 24px;
+  text-align: center; color: #edf3ee; background: rgba(6, 10, 16, .95);
+}
+.save-notice[hidden] { display: none }
+.save-notice strong, .save-panel strong { color: #f3ce93 }
+.save-notice span { max-width: 30em; font-size: 14px; line-height: 1.55 }
+.save-notice button, .save-panel button {
+  color: #def4f2; background: #142930; border: 1px solid #407274;
+  font: inherit; padding: 6px 12px; cursor: pointer;
+}
+.save-notice[data-state=memory] {
+  inset: auto 50% 5px auto; transform: translateX(50%); gap: 3px; width: max-content;
+  max-width: 90vw; padding: 5px 12px; border-radius: 4px; font-size: 11px; pointer-events: none;
+}
+.save-notice[data-state=memory] span { font-size: 11px }
+.save-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; font-size: 13px }

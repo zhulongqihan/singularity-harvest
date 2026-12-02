@@ -1,15 +1,16 @@
 {
   "name": "singularity-harvest",
-  "version": "1.0.1",
+  "version": "1.1.0-rc.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/release-check.mjs manifest",
     "preview": "vite preview",
-    "playtest": "node scripts/playtest.mjs"
+    "playtest": "node scripts/playtest.mjs",
+    "smoke": "node scripts/release-check.mjs smoke"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

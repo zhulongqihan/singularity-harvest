@@ -63,7 +63,8 @@ kbd{font:9px var(--mono);letter-spacing:.09em;border:1px solid #434750;border-ra
 .tier-bonuses,.report-tier small{display:block;margin:7px 0 0;font:11px/1.35 var(--sans);color:#d1bfa8}
 .report-tier{margin:-7px 0 16px;font:14px/1.35 var(--mono);color:var(--gold)}
 .record-badge{display:inline-block;margin-top:12px;padding:4px 10px;border:1px solid #b58c50;background:#c99a5012;color:#ffda98;font:11px var(--mono);letter-spacing:.09em}
-.report{max-height:94%;overflow:auto}
+.report,.monument{pointer-events:auto;overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
+.report,.monument{max-height:94%}
 .run-caption,.capture{position:absolute;bottom:27px;font-size:11px;letter-spacing:.13em;color:#b3bcc7;display:flex;align-items:center;gap:9px}
 .run-caption{left:4vw}.run-caption i{width:5px;height:5px;background:#70eeef;border-radius:50%;box-shadow:0 0 8px #65e8f5}
 .capture{right:4vw}.capture b{font:16px var(--mono);color:#c3f4f6}
@@ -82,6 +83,7 @@ dd{font:18px var(--mono);margin:7px 0 0}
 .monument p,dialog p{font-size:14px;line-height:1.8;color:#bdc1c9}.monument em{font:12px var(--mono)}
 .panel{background:#10141d;color:var(--ink);border:1px solid #48505c;width:min(400px,90vw);padding:26px;box-shadow:0 20px 80px #0008}
 .panel::backdrop{background:#03060ca8;backdrop-filter:blur(5px)}
+.feedback{margin:14px 0;font-size:14px}.feedback summary{cursor:pointer}.feedback label,.feedback textarea{display:block;width:100%}.feedback textarea{margin:6px 0 12px;background:#080c13;color:var(--ink);border:1px solid var(--line);font:inherit;padding:8px;resize:vertical}.feedback textarea[hidden]{display:none}
 .panel header{display:flex;justify-content:space-between;align-items:center;margin-bottom:21px}
 .panel h2{margin:0;font:500 25px var(--serif)}
 .volume{display:block;font-size:14px}.volume output{float:right;color:var(--gold);font-family:var(--mono)}
@@ -109,4 +111,16 @@ dd{font:18px var(--mono);margin:7px 0 0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 @media(max-aspect-ratio: 19/20){.monument{top:46%;left:8%;transform:none;width:84%;padding:0}.monument dl{margin:18px 0}.monument h2{font-size:clamp(38px,8vw,74px)}}
 @media(min-width:621px) and (max-aspect-ratio: 19/20){.title-copy{left:8%;top:50%;transform:none}.object-tag{top:38%}.field-guide{bottom:3%}}
+@media(max-aspect-ratio:19/20){.monument{max-height:calc(54% - max(8px,env(safe-area-inset-bottom)))}}
 
+
+.report [data-share-url]{width:100%;user-select:all;font:13px var(--mono)}
+.replay-ending {margin-top:10px;color:var(--gold);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.last-exposure {position:absolute;inset:auto 5% max(7%,env(safe-area-inset-bottom));text-align:center;color:#f2ebe0;text-shadow:0 1px 4px #060810}
+.last-exposure h2 {font:500 clamp(22px,4vw,37px) var(--serif);margin:3px}
+.last-exposure p {font-size:14px;margin:8px 0 12px}
+.shutter {touch-action:none;user-select:none;transition:box-shadow .75s,background-color .75s}
+.shutter.held {box-shadow:0 0 36px 6px #ffd8929c;background:#feebc1}
+@media(prefers-reduced-motion:reduce){.shutter {transition:none}.shutter.held {box-shadow:none}}
+
+.title-copy .candidate-note{margin:5px 0 8px;font:12px/1.35 var(--sans);letter-spacing:0;color:#cfbf9f}

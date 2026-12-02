@@ -1,0 +1,23 @@
+#space.focus-exposure-field {
+  width: min(100vw, 100dvh);
+  height: min(100vw, 100dvh);
+  margin: auto;
+}
+.focus-link {
+  display: block;
+  color: #a3d8d3;
+  padding: 10px 0;
+  font: 13px var(--sans);
+}
+.focus-plate {
+  padding: 24px 0 8px;
+  color: #cdd8d6;
+}
+.focus-plate h3 { color: #edcc92; font: 24px var(--serif); margin: 0 0 12px }
+.focus-plate p { line-height: 1.65 }
+.focus-plate small { color: #a0b7be }
+.focus-plate .negative { color: #d9af78; width: 120px; float: right; margin: 0 0 8px 12px }
+@media (max-width: 450px) {
+  .archive-tabs:has([data-tab=focus]) { gap: 12px }
+  .focus-plate .negative { width: 76px }
+}

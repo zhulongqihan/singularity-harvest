@@ -5,7 +5,7 @@ import { join } from 'node:path'
 const sizes = [{ width:1280, height:720 }, { width:1920, height:1080 }, { width:390, height:844 }]
 const act = (page, id) => page.locator('[data-act="'+id+'"]:visible').first()
 const phase = (page, id) => page.locator('#interface[data-phase="'+id+'"]').waitFor()
-const save = page => page.evaluate(() => JSON.parse(localStorage.getItem('singularity-harvest:v1')))
+const save = page => page.evaluate(() => JSON.parse(localStorage.getItem('singularity-harvest:save')))
 
 export async function viewportCheck(page, label, elements) {
   const viewport = page.viewportSize()

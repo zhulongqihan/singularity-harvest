@@ -1,0 +1,7 @@
+.practice-choice {margin:12px 0;padding:10px 0;border-block:1px solid #35404d}
+.practice-choice summary {cursor:pointer;color:#f4dfaf}
+.practice-choice p,.practice-report p,.saw-income {font-size:13px;line-height:1.5;color:#c8d4dc}
+.practice-choice .secondary {margin-top:3px}
+.practice-actions {display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.practice-actions .secondary {min-height:40px}
+.practice-report {max-height:90dvh;overflow:auto}

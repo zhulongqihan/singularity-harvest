@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ARCHIVES, MEDALS, finishTier, markRead, recordObservations, selectTier, syncArchive } from '../src/game/archive'
 import { LORE, countLoreHan } from '../src/game/lore'
-import { defaultSave, loadSave } from '../src/game/storage'
+import { defaultSave, decodeSave } from '../src/game/storage'
 import { SKILLS } from '../src/game/skills'
 import { medalProgressLabel } from '../src/ui/archiveView'
 
@@ -112,13 +112,10 @@ describe('contact sheets',()=>{
   })
 })
 describe('historical collection evidence',()=>{
-  afterEach(()=>vi.unstubAllGlobals())
   it('derives only proven archives from M2 saves and preserves replay selection',()=>{
     const old={version:1,runs:9,bestCombo:18,overdriveRuns:3,endless:true,cores:0,levels:{core_wake:1,eco_gold:1,wpn_supernova:1,capstone_big_crunch:1}}
-    const getItem=vi.fn().mockReturnValueOnce(JSON.stringify(old))
-    vi.stubGlobal('localStorage',{getItem})
-    const save=loadSave()
-    expect(save.version).toBe(2)
+    const save=decodeSave(JSON.stringify(old))!
+    expect(save.version).toBe(3)
     expect(save.highestTier).toBe(4)
     expect(save.selectedTier).toBe(4)
     expect(save.archiveIds).toEqual(expect.arrayContaining(['first','combo','top','ending','endless']))
@@ -127,8 +124,7 @@ describe('historical collection evidence',()=>{
     selectTier(save,1)
     markRead(save,'ending')
     save.ambience=false
-    getItem.mockReturnValueOnce(JSON.stringify(save))
-    const restored=loadSave()
+    const restored=decodeSave(JSON.stringify(save))!
     expect(restored.selectedTier).toBe(1)
     expect(restored.ambience).toBe(false)
     expect(restored.readArchive).toEqual(['ending'])

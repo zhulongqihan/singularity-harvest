@@ -165,6 +165,7 @@ export class SoundSystem {
     osc.start(t)
     osc.stop(t + duration + .01)
     osc.onended = () => { osc.disconnect(); env.disconnect() }
+    return osc
   }
   collect(dust: number) {
     if (!this.context || dust <= 0) return
@@ -186,13 +187,16 @@ export class SoundSystem {
   endgame() {
     // All voices share the audio clock. Leave a silent beat between the rise
     // and the chord, even if animation frames arrive late.
-    this.tone(37,174,3.2,.18,0,'sine',3.05)
-    this.tone(55,349,3.2,.068,0,'triangle',3.02)
-    this.tone(110,698,2.4,.035,.8,'sine',2.23)
+    const voices = [
+      this.tone(37,174,3.2,.18,0,'sine',3.05),
+      this.tone(55,349,3.2,.068,0,'triangle',3.02),
+      this.tone(110,698,2.4,.035,.8,'sine',2.23),
+    ]
     for (const [i,hz] of [130.81,261.63,329.63,392,523.25,784].entries()) {
       const delay = 3.29 + .016*i
-      this.tone(hz,hz*1.001,4-delay,.13/(1+i*.38),delay,i<2?'triangle':'sine',.022)
+      voices.push(this.tone(hz,hz*1.001,4-delay,.13/(1+i*.38),delay,i<2?'triangle':'sine',.022))
     }
+    return () => voices.forEach(voice => voice?.stop())
   }
   collapse(captured: number) {
     this.tone(85,26,.52,.66)

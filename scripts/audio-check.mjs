@@ -44,9 +44,13 @@ async function measure() {
   const check = (value, label) => { if (!value) throw Error(label) }
   function observe(ctx) {
     const notes = [], cutoffs = [], releases = []
+    // Keep the instrumented parameter wrappers alive until the measurement
+    // ends. WebKit may otherwise recreate a wrapper without the observers.
+    const observedParams = []
     const makeOscillator = ctx.createOscillator.bind(ctx)
     ctx.createOscillator = () => {
       const osc = makeOscillator()
+      observedParams.push(osc.frequency)
       const note = { start: 0, stop: null, hz: null, endHz: null, ended: false }
       const start = osc.start.bind(osc), stop = osc.stop.bind(osc)
       osc.start = (...args) => { note.start = args[0] ?? ctx.currentTime; start(...args) }
@@ -62,6 +66,7 @@ async function measure() {
     const makeGain = ctx.createGain.bind(ctx)
     ctx.createGain = () => {
       const node = makeGain(), gain = node.gain
+      observedParams.push(gain)
       const cancel = gain.cancelScheduledValues.bind(gain)
       const set = gain.setValueAtTime.bind(gain)
       const ramp = gain.exponentialRampToValueAtTime.bind(gain)
@@ -84,12 +89,13 @@ async function measure() {
     const makeFilter = ctx.createBiquadFilter.bind(ctx)
     ctx.createBiquadFilter = () => {
       const f = makeFilter()
+      observedParams.push(f.frequency)
       const set = f.frequency.setValueAtTime.bind(f.frequency), target = f.frequency.setTargetAtTime.bind(f.frequency)
       f.frequency.setValueAtTime = (hz, t) => { cutoffs.push(hz); return set(hz, t) }
       f.frequency.setTargetAtTime = (hz, t, tau) => { cutoffs.push(hz); return target(hz, t, tau) }
       return f
     }
-    return { notes, cutoffs, releases }
+    return { notes, cutoffs, releases, observedParams }
   }
   if (typeof Audio !== 'function') {
     const sound = new SoundSystem()
@@ -176,7 +182,7 @@ async function measure() {
     await sleep(220)
     check(batches.every(batch => batch.length === 3 && batch.every(n => n.ended && n.stop >= n.start)),
       'a repeated release leaked or duplicated a sustained oscillator')
-    check(trace.releases.length === batches.length && trace.releases.every((r, i) =>
+    check(trace.releases[0]?.level > .05 && trace.releases.length === batches.length && trace.releases.every((r, i) =>
       Math.abs(r.end - r.time - .06) < .001 && r.floor <= .0001 && r.level <= .059 &&
       batches[i].every(n => Math.abs(n.stop - r.time - .065) < .001)),
       'release envelope exceeded attack level or missed its 60 ms fade: ' + JSON.stringify(trace.releases))
@@ -334,6 +340,7 @@ async function mainWiring(browser, base) {
     await page.locator('[data-map=capstone]').click()
     await page.locator('[data-map=buy]').click()
     await page.locator('#interface[data-phase=ending]').waitFor()
+    await page.locator('[data-act=expose]').click()
     const buys = await page.evaluate(() => window.gameAudioCalls.filter(c => c.name === 'purchase').map(c => c.args))
     const endings = await page.evaluate(() => window.gameAudioCalls.filter(c => c.name === 'endgame').length)
     assert.deepEqual(buys, [[5, true], [1, true]])

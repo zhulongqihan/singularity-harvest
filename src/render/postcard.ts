@@ -1,3 +1,4 @@
+import { PLAY_URL } from '../ui/share'
 import { Renderer } from './renderer'
 
 export const POSTCARD_SIZE = {width:1200,height:630} as const
@@ -105,7 +106,7 @@ export function createPostcard(data:PostcardData):HTMLCanvasElement {
   c.font='16px '+sans;c.fillStyle='#c3d2d8';c.fillText('星图点亮  '+facts.nodes+' / 24',left,600)
   c.fillText('已收录档案  '+facts.archives,left+220,600)
   c.font='15px '+mono;c.fillStyle='#c7a56d';c.textAlign='right'
-  c.fillText('SINGULARITY  /  '+(data.kind==='monument'?'FRAME 00':'FRAME '+facts.serial),right,600)
+  c.fillText(PLAY_URL.replace('https://',''),right,600)
   return canvas
 }
 export function postcardBlob(data:PostcardData):Promise<Blob> {

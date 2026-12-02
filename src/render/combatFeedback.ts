@@ -34,8 +34,8 @@ export function chargeProgress(c:Ctx,origin:Point,r:number,count:number,threshol
 }
 export function comboPreview(c:Ctx,origin:Point,width:number,height:number,combo:number,count:number) {
   if(count<=0)return
-  const label='×'+combo.toFixed(1)+' · '+String(count).padStart(2,'0')
-  const x=Math.max(56,Math.min(width-56,origin.x))
+  const label='×'+combo.toFixed(1)+' · '+String(count).padStart(2,'0')+' 颗'
+  const x=Math.max(68,Math.min(width-68,origin.x))
   const y=origin.y+72>height-22?origin.y-72:origin.y+72
   c.save()
   c.textAlign='center';c.textBaseline='top';c.font='600 14px '+mono
@@ -128,7 +128,8 @@ type LabelBox = { x:number; y:number; halfWidth:number; halfHeight:number }
 const labelPriority = {combo:3,core:2,dust:0}
 const offsets = [[0,0],[0,1],[0,-1],[1,0],[-1,0],[0,2],[0,-2],[1,1],[-1,1],[1,-1],[-1,-1]]
 
-export function floatingLabels(c:Ctx,labels:readonly FloatingText[],width:number,height:number) {
+export function floatingLabels(c:Ctx,labels:readonly FloatingText[],width:number,height:number,
+  scaleX:number,scaleY:number,shakeX:number,shakeY:number) {
   if (!labels.length) return
   const occupied:LabelBox[] = [{ x:width/2,y:126,halfWidth:135,halfHeight:17 }]
   // Reserve the most important readouts first. Cross-frame drops can share
@@ -138,8 +139,8 @@ export function floatingLabels(c:Ctx,labels:readonly FloatingText[],width:number
   for(const f of ordered) {
     const size=labelSize(f), halfWidth=size*.34*f.text.length+5, halfHeight=size*.59+3
     for(const [dx,dy] of offsets) {
-      const x=Math.max(halfWidth+4,Math.min(width-halfWidth-4,f.x+dx*halfWidth*2))
-      const y=Math.max(92+halfHeight,Math.min(height-42-halfHeight,f.y+dy*halfHeight*2))
+      const x=Math.max(halfWidth+4,Math.min(width-halfWidth-4,(f.x+shakeX)*scaleX+dx*halfWidth*2))
+      const y=Math.max(92+halfHeight,Math.min(height-42-halfHeight,(f.y+shakeY)*scaleY+dy*halfHeight*2))
       if(occupied.some(b=>Math.abs(x-b.x)<halfWidth+b.halfWidth && Math.abs(y-b.y)<halfHeight+b.halfHeight)) continue
       occupied.push({x,y,halfWidth,halfHeight})
       drawLabel(c,f,size,x,y)

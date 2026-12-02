@@ -1,25 +1,26 @@
 import { SKILLS } from './skills'
 import { ARCHIVES, MEDALS, emptyObservations, syncArchive } from './archive'
-import type { SaveData } from './types'
+import { coreMilestoneNames, type SaveData } from './types'
 
-export const SAVE_KEY = 'singularity-harvest:v1'
+export const SAVE_KEY = 'singularity-harvest:save'
+export const LEGACY_KEY = 'singularity-harvest:v1'
+export const BACKUP_KEY = 'singularity-harvest:backup'
 
 export function defaultSave(): SaveData {
-  return { version: 2, levels: { core_wake: 1 }, dust: 0, cores: 0, totalKills: 0, totalTime: 0,
+  return { version: 3, coreMilestones:{}, levels: { core_wake: 1 }, dust: 0, cores: 0, totalKills: 0, totalTime: 0,
     bestCombo: 1, bestRunDust: 0, runs: 0, overdriveRuns: 0, endless: false, muted: false, volume: .45,
-    ambience:true, highestTier:1, selectedTier:1, archiveIds:[], medalIds:[], readArchive:[], observations:emptyObservations() }
+    ambience:true, highestTier:1, selectedTier:1, archiveIds:[], medalIds:[], readArchive:[], observations:emptyObservations(),
+    focusExposure:{attempts:0, successes:0, bestCapture:0} }
 }
 
 const safeNumber = (value: unknown, fallback: number, max = Number.MAX_SAFE_INTEGER) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : fallback
 
-export function loadSave(): SaveData {
+export function decodeSave(raw: string): SaveData | null {
   const save = defaultSave()
   try {
-    const raw = localStorage.getItem(SAVE_KEY)
-    if (!raw) return save
     const data = JSON.parse(raw)
-    if (!data || typeof data !== 'object' || (data.version !== 1 && data.version !== 2)) return save
+    if (!data || typeof data !== 'object' || (data.version !== 1 && data.version !== 2 && data.version !== 3)) return null
     for (const key of ['dust', 'cores', 'totalKills', 'runs', 'overdriveRuns', 'bestRunDust'] as const) {
       save[key] = Math.floor(safeNumber(data[key], save[key]))
     }
@@ -32,9 +33,23 @@ export function loadSave(): SaveData {
     }
     if (data.endless === true) save.levels.capstone_big_crunch = 1
     save.endless = (save.levels.capstone_big_crunch || 0) > 0
+    for (const milestone of coreMilestoneNames) {
+      const run = Math.floor(safeNumber(data.coreMilestones?.[milestone], 0, save.runs + 1))
+      if (run > 0) save.coreMilestones[milestone] = run
+    }
+    const exposure = data.endingExposure
+    if (save.endless && (exposure?.stage === 'shutter' || exposure?.stage === 'developing')) {
+      save.endingExposure = {stage:exposure.stage, elapsed:exposure.stage === 'developing' ? safeNumber(exposure.elapsed,0,4) : 0}
+    }
     save.muted = data.muted === true
     save.volume = safeNumber(data.volume, save.volume, 1)
     save.ambience = data.ambience !== false
+    const attempts = Math.floor(safeNumber(data.focusExposure?.attempts, 0))
+    save.focusExposure = {
+      attempts,
+      successes: Math.floor(safeNumber(data.focusExposure?.successes, 0, attempts)),
+      bestCapture: Math.floor(safeNumber(data.focusExposure?.bestCapture, 0, 30))
+    }
     const legacyTier=save.endless ? Math.min(Number.MAX_SAFE_INTEGER,save.overdriveRuns+1) : 1
     save.highestTier=save.endless ? Math.max(1,Math.floor(safeNumber(data.highestTier,legacyTier))) : 1
     save.selectedTier=Math.max(1,Math.floor(safeNumber(data.selectedTier,save.highestTier,save.highestTier)))
@@ -56,25 +71,7 @@ export function loadSave(): SaveData {
     syncArchive(save)
     save.readArchive=knownIds(data.readArchive,save.archiveIds)
   } catch {
-    // In privacy-restricted contexts the current session still works in memory.
+    return null
   }
   return save
 }
-
-export function writeSave(save: SaveData): boolean {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(save))
-    return true
-  } catch {
-    return false
-  }
-}
-export function resetSave(): SaveData {
-  try {
-    localStorage.removeItem(SAVE_KEY)
-  } catch {
-    // Always reset the live session, even when persistent storage is unavailable.
-  }
-  return defaultSave()
-}
-

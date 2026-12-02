@@ -59,8 +59,12 @@ export interface RunSummary {
   duration: number
 }
 
+export const coreMilestoneNames = ['costSeen', 'cometUnlocked', 'cometCaught', 'coreEarned'] as const
+export type CoreMilestone = typeof coreMilestoneNames[number]
 export interface SaveData {
-  version: 2
+  coreMilestones: Partial<Record<CoreMilestone, number>>
+  endingExposure?: {stage: 'shutter' | 'developing'; elapsed: number}
+  version: 3
   levels: Levels
   dust: number
   cores: number
@@ -80,5 +84,6 @@ export interface SaveData {
   readArchive: string[]
   medalIds: string[]
   observations: import('./entities').RunObservations
+  focusExposure: { attempts: number; successes: number; bestCapture: number }
 }
 

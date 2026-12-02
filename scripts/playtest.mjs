@@ -3,10 +3,11 @@ import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
+import { checkProgression, checkTouchExposure } from './progression-check.mjs'
 import { archiveCheck, checkCatalog, checkSizes, earlyExit, freezeAndResume, postcard, tierChecks } from './m3-check.mjs'
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
-const folder=resolve(root,process.env.SCREENSHOT_DIR || 'docs/screenshots')
+const folder=resolve(root,process.env.SCREENSHOT_DIR || 'output/screenshots')
 const tmp=resolve(root,'output/tmp')
 await mkdir(tmp,{recursive:true})
 Object.assign(process.env,{TEMP:tmp,TMP:tmp,TMPDIR:tmp})
@@ -35,7 +36,7 @@ const shot=async name=>{
 const phase=()=>page.locator('#interface').getAttribute('data-phase')
 const waitPhase=async mode=>{await page.locator('#interface[data-phase="'+mode+'"]').waitFor({timeout:90000})}
 const button=act=>page.locator('[data-act="'+act+'"]:visible')
-const readSave=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('singularity-harvest:v1')))
+const readSave=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('singularity-harvest:save')))
 const press=async (x,y,ms)=>{await page.mouse.move(x,y);await page.mouse.down();await page.waitForTimeout(ms);await page.mouse.up()}
 const seededLevels={
   core_wake:5,grav_horizon:5,grav_vortex:4,grav_well_mult:4,grav_aftershock:2,
@@ -80,7 +81,7 @@ try {
     }
     proto.fillText=function(label,...rest) {
       if(this.canvas.id==='space'){
-        if(/^×[\d.]+ · \d+$/.test(label))feedback.preview=label
+        if(/^×[\d.]+ · \d+ 颗$/.test(label))feedback.preview=label
         else if(/^×[\d.]+$/.test(label))feedback.combo=label
         else if(/^\+\d+$/.test(label) && feedback.gains.length<32)feedback.gains.push(label)
       }
@@ -120,7 +121,7 @@ try {
   await page.mouse.down()
   await page.waitForTimeout(850)
   assert(Number(await page.locator('[data-field=count]').textContent())>0)
-  assert(await page.evaluate(()=>/^×[\d.]+ · \d+$/.test(window.paintFeedback.preview)))
+  assert(await page.evaluate(()=>/^×[\d.]+ · \d+ 颗$/.test(window.paintFeedback.preview)))
   assert.equal(await page.locator('.first-guide').evaluate(el=>getComputedStyle(el).bottom),'72px')
   await shot('02-accretion')
   await page.mouse.up()
@@ -143,6 +144,16 @@ try {
   assert(await page.evaluate(()=>window.seenToasts?.has('unlock')), 'first archive unlock toast reached the UI')
   const reportPng=await postcard(page,tmp,'report-postcard')
   await checkSizes(page,'summary',['.report','[data-act=postcard]'])
+  await page.setViewportSize({width:844,height:390})
+  await page.locator('.harvested').click()
+  assert.equal(await phase(),'summary','reading the report stays on the report')
+  await page.locator('.report').hover()
+  await page.mouse.wheel(0,500)
+  await page.waitForFunction(()=>{
+    const panel=document.querySelector('.report')
+    return panel.scrollHeight <= panel.clientHeight || panel.scrollTop>0
+  })
+  await page.setViewportSize({width:1280,height:720})
   await page.locator('.report [data-act=postcard]').blur()
   await page.keyboard.press('Space')
   await waitPhase('tree')
@@ -162,6 +173,8 @@ try {
   assert.equal(await scale.textContent(),defaultScale)
   const node=id=>page.locator('[data-node="'+id+'"]')
   const magnet=node('auto_magnet'), eco=node('eco_time')
+  await node('grav_horizon').click()
+  assert.equal((await readSave()).dust,first.dust,'default selection also previews on its first click')
   assert(await magnet.evaluate(el=>el.classList.contains('affordable')))
   await magnet.click()
   assert.equal((await readSave()).levels.auto_magnet,undefined,'first click previews')
@@ -200,7 +213,7 @@ try {
 
   // The late-game fixture enters through the same versioned save loader as a returning player.
   await page.evaluate(levels=>{
-    const key='singularity-harvest:v1', saved=JSON.parse(localStorage.getItem(key))
+    const key='singularity-harvest:save', saved=JSON.parse(localStorage.getItem(key))
     Object.assign(saved,{levels,runs:18,dust:7920,cores:18,totalKills:1964,totalTime:715,bestCombo:18.7})
     localStorage.setItem(key,JSON.stringify(saved))
   },{...seededLevels,grav_auto_nova:1})
@@ -240,10 +253,17 @@ try {
   assert((await page.locator('[data-node=core_wake].maxed').textContent()).includes('MAX'))
   await page.locator('[data-map=capstone]').click()
   await page.locator('[data-map=buy]').click()
-  await waitPhase('ending');await waitPhase('monument')
+  await waitPhase('ending');await button('expose').click();await waitPhase('monument')
   await shot('05-endgame')
   assert((await readSave()).endless)
   const monumentPng=await postcard(page,tmp,'monument-postcard')
+  await page.setViewportSize({width:320,height:568})
+  await button('postcard').scrollIntoViewIfNeeded()
+  assert(await button('postcard').evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+  }),'short-screen postcard can be reached by scrolling')
+  await page.setViewportSize({width:1280,height:720})
   assert(!reportPng.equals(monumentPng),'two distinct postcard images')
   await checkSizes(page,'monument',['.monument','[data-act=postcard]'])
   await page.setViewportSize({width:1920,height:1080})
@@ -268,9 +288,11 @@ try {
   await button('settings').click();await button('reset').click();await page.getByRole('button',{name:'保留存档'}).click()
   assert((await readSave()).endless,'cancel preserves progress')
   await button('settings').click();await button('reset').click();await button('confirm').click()
-  assert.equal(await readSave(),null,'confirm clears this game save')
+  assert.equal((await readSave()).runs,0,'reset persists a fresh primary and prevents re-import')
   assert.equal((await button('launch').textContent()).trim(),'启动奇点')
   assert.deepEqual(errors,[])
+  await checkProgression(browser,url)
+  await checkTouchExposure(browser,url)
   await runHudChecks(browser)
   console.log('PASS M3: parallax, four species, archives/medals/read flags, unlock toast, anomaly, pause/resume, early extraction, two 1200x630 postcard downloads, chosen overdrive tier, six screenshots, responsive controls and M2 regression. 0 console errors, 0 uncaught page errors.')
 } catch(error) {

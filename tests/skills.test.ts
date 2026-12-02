@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, afterEach } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { SKILLS, computePlayerStats, getNodeCost, getVisibleNodes, isUnlocked, purchaseSkill } from '../src/game/skills'
-import { defaultSave, loadSave, resetSave, writeSave } from '../src/game/storage'
+import { defaultSave, decodeSave } from '../src/game/storage'
 
 describe('skill chart', () => {
   it('connects 24 unique, acyclic nodes to the starting core', () => {
@@ -73,32 +73,23 @@ describe('skill chart', () => {
 })
 
 describe('versioned storage', () => {
-  afterEach(() => vi.unstubAllGlobals())
   it('keeps the M1 ending and resources without inventing a prior run record', () => {
     const legacy={version:1,runs:12,levels:{core_wake:3,eco_chain_feast:1,capstone_big_crunch:1},dust:570,cores:3,endless:true}
-    vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify(legacy)})
-    expect(loadSave()).toMatchObject({...legacy,version:2,bestRunDust:0})
+    expect(decodeSave(JSON.stringify(legacy))).toMatchObject({...legacy,version:3,bestRunDust:0})
   })
   it('restores the M2 personal stardust record', () => {
-    vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify({...defaultSave(),bestRunDust:982})})
-    expect(loadSave().bestRunDust).toBe(982)
+    expect(decodeSave(JSON.stringify({...defaultSave(),bestRunDust:982}))?.bestRunDust).toBe(982)
   })
-  it('recovers from a malformed or future-version save', () => {
-    const getItem = vi.fn().mockReturnValueOnce('{').mockReturnValueOnce('{"version":5}')
-    vi.stubGlobal('localStorage', { getItem })
-    expect(loadSave()).toEqual(defaultSave())
-    expect(loadSave()).toEqual(defaultSave())
+  it('recognizes malformed or future-version saves without replacing them', () => {
+    expect(decodeSave('{')).toBeNull()
+    expect(decodeSave('{"version":5}')).toBeNull()
   })
   it('preserves legitimate upgrades and clamps malformed numeric values', () => {
-    const records = new Map<string, string>()
-    vi.stubGlobal('localStorage', { getItem: (k: string) => records.get(k), setItem: (k: string, v: string) => records.set(k,v), removeItem: (k: string) => records.delete(k) })
     const save = defaultSave()
     save.volume = -1
     save.levels = { core_wake: -7, grav_binary: 10, imaginary: 1 }
-    expect(writeSave(save)).toBe(true)
-    expect(loadSave()).toMatchObject({ levels: { core_wake: 1, grav_binary: 2 }, volume: 0 })
-    expect(loadSave().levels.imaginary).toBeUndefined()
-    resetSave()
-    expect(loadSave()).toEqual(defaultSave())
+    const restored = decodeSave(JSON.stringify(save))!
+    expect(restored).toMatchObject({ levels: { core_wake: 1, grav_binary: 2 }, volume: 0 })
+    expect(restored.levels.imaginary).toBeUndefined()
   })
 })

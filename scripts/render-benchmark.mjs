@@ -41,6 +41,7 @@ try {
       await import('/src/style.css')
       const { Renderer }=await import('/src/render/renderer.ts')
       const { Simulation,seededRandom }=await import('/src/game/simulation.ts')
+      const { battlefieldSize }=await import('/src/game/battlefield.ts')
       const { computePlayerStats,SKILLS }=await import('/src/game/skills.ts')
       const { Hud }=await import('/src/ui/hud.ts')
       const { defaultSave }=await import('/src/game/storage.ts')
@@ -48,12 +49,16 @@ try {
       const renderer=new Renderer(canvas)
       const random=seededRandom(0x334119)
       const levels=Object.fromEntries(SKILLS.map(n=>[n.id,n.maxLevel]))
-      const sim=new Simulation(computePlayerStats(levels),1920,1080,random,20,12,21)
+      const {width,height}=battlefieldSize(canvas.clientWidth,canvas.clientHeight)
+      const sim=new Simulation(computePlayerStats(levels),width,height,random,20,12,21)
+      function sweep(t) {
+        sim.setPointer(width*(.5+Math.sin(t*1.6)*615/1920),height*(.5+Math.sin(t*2.2)*365/1080))
+      }
       // Start at the actual scheduled anomaly of the seeded run. Stepping into
       // the event excludes loading and QA shortcut code from the measured RAFs.
       while(!sim.anomaly&&sim.phase==='active'){
         const t=sim.elapsed
-        sim.setPointer(960+Math.sin(t*1.6)*615,540+Math.sin(t*2.2)*365)
+        sweep(t)
         sim.setCharging(t%1.4<1.12)
         sim.update(1/60);sim.drainEvents()
       }
@@ -69,7 +74,7 @@ try {
         // Keep all bounded pools full after physics. Their real update logic
         // still executes on the following tick, including collision and expiry.
         while(sim.crystals.length<180){if(!sim.spawnCrystal())break}
-        const spot=()=>({x:random()*1920,y:random()*1080})
+        const spot=()=>({x:random()*width,y:random()*height})
         const body=()=>({...spot(),vx:random()*220-110,vy:random()*220-110})
         while(sim.particles.length<450)sim.particles.push({...body(),angle:random()*6,size:2,life:.24+random()*.3,maxLife:.55,color:'#4DF0FF'})
         while(sim.projectiles.length<120)sim.projectiles.push({...body(),life:.3,hit:new Set()})
@@ -92,7 +97,7 @@ try {
             const dt=prev===undefined?1/60:(now-prev)/1000
             prev=now
             const start=performance.now()
-            sim.setPointer(960+Math.sin(elapsed*1.6)*615,540+Math.sin(elapsed*2.2)*365)
+            sweep(elapsed)
             sim.setCharging(elapsed%1.40<1.12)
             sim.update(Math.min(.05,dt));if(saturated)fillStressScene()
             for(const e of sim.drainEvents())if(e.type==='collapse')hud.collapse(sim.lastCombo)
