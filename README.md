@@ -82,7 +82,7 @@ node scripts/save-check.mjs webkit
 
 ## 候选构建与发布
 
-当前仓库若仍显示旧工作流 **Deploy game to Pages**，推送 `main` 会在远端单测和构建通过后发布。使用这个入口发布公开候选时，先在同一提交完成下述全部本地回归，部署后用 `npm run smoke -- https://zhulongqihan.github.io/singularity-harvest/` 核对所有线上资源及购买续档。安装 **Verify and publish game** 后采用以下工件提升流程。
+**Verify and publish game** 在每个 PR 和每次合入 `main` 时验证游戏。要更新公开试玩页，在 Actions 里选择一次成功的主分支构建，按下面的步骤发布已经通过检查的同一份工件。
 
 1. PR 运行单元测试、百种子经济校验、类型检查和发布构建，再在 Chromium 验证首局、购买、刷新读档与存档保护。合入 `main` 会追加完整浏览器回归和三引擎音频回归。成功运行保留 `verified-dist` 发布包及独立的 `balance-observations` 数值记录 90 天。解压发布包后可离线双击 `index.html`。设置中的「版本与试玩反馈」可复制版本、提交、视口、已结算局数和玩家填写的问题，复制后由玩家自行分享。
 2. 为基线和候选分别填写本地[试玩观察表](docs/PLAYTEST.md)，记录候选运行 ID、短提交和验收结果。使用有意发布的**同一个工件**在 iPhone Safari、Android Chrome 和桌面实机验收。留存上一份通过验收的工件及运行 ID。
