@@ -3,10 +3,21 @@ import { ARCHIVES, MEDALS, finishTier, markRead, recordObservations, selectTier,
 import { LORE, countLoreHan } from '../src/game/lore'
 import { defaultSave, loadSave } from '../src/game/storage'
 import { SKILLS } from '../src/game/skills'
+import { medalProgressLabel } from '../src/ui/archiveView'
 
 const han=(text:string)=>text.match(/\p{Script=Han}/gu)?.length || 0
 
 describe('contact sheets',()=>{
+  it('displays one decimal for multipliers and whole numbers for counted medals',()=>{
+    const save=defaultSave()
+    const exposure=MEDALS.find(m=>m.id==='exposure')!
+    for(const [value,label] of [[2.580818,'2.6 / 10'],[2,'2.0 / 10']] as const) {
+      save.bestCombo=value
+      expect(medalProgressLabel(exposure,save)).toBe(label)
+    }
+    save.observations.maxCaptured=8.9
+    expect(medalProgressLabel(MEDALS.find(m=>m.id==='aperture')!,save)).toBe('8 / 12')
+  })
   it('binds every node and exposure to a distinct length-checked narrative',()=>{
     expect(Object.keys(LORE.flavors).sort()).toEqual(SKILLS.map(n=>n.id).sort())
     for (const n of SKILLS) {

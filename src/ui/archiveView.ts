@@ -1,9 +1,13 @@
-import { ARCHIVES, MEDALS, isEarned } from '../game/archive'
+import { ARCHIVES, MEDALS, isEarned, type CollectionItem } from '../game/archive'
 import type { SaveData } from '../game/types'
 import { icon } from './icons'
 import './archive.css'
 
 const serial = (v:number) => String(v).padStart(2,'0')
+export function medalProgressLabel(item:CollectionItem, save:SaveData):string {
+  const value=Math.min(item.goal,item.progress(save))
+  return (item.id==='exposure'?value.toFixed(1):Math.floor(value))+' / '+item.goal
+}
 const marks = [
   '<path d="M12 3 19 12 12 21 5 12Z"/><path d="M8 12h8"/>',
   '<ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-38 12 12)"/><circle cx="12" cy="12" r="3"/>',
@@ -63,9 +67,8 @@ export class ArchiveView {
       ${this.tab==='logs'?`<div class="archive-pages"><div class="archive-index">${ARCHIVES.map((item,i)=>`<button data-archive-id="${item.id}"><b>${serial(i+1)}</b><span>${s.archiveIds.includes(item.id)?item.title:'未显影'}</span><i></i></button>`).join('')}</div><article class="archive-print"></article></div>
         <button class="medal-strip" data-medal-index aria-label="查看观测勋章进度"><span>观测勋章</span>${MEDALS.map((m,i)=>`<i class="${s.medalIds.includes(m.id)?'earned':''}" title="${m.title}">${glyph(i)}</i>`).join('')}</button>`
       :`<div class="medals-grid">${MEDALS.map((item,i)=>{
-        const count = Math.min(item.goal,item.progress(s))
         const earned = isEarned(item,s)
-        return `<article class="medal ${earned?'earned':''}">${glyph(i)}<div><h3>${item.title}</h3><p>${item.hint}</p><small>${earned?'已取得':count+' / '+item.goal}</small></div></article>`
+        return `<article class="medal ${earned?'earned':''}">${glyph(i)}<div><h3>${item.title}</h3><p>${item.hint}</p><small>${earned?'已取得':medalProgressLabel(item,s)}</small></div></article>`
       }).join('')}</div>`}`
     if (this.tab==='logs') this.renderSelection()
     this.dialog.querySelector<HTMLButtonElement>('[data-medal-index]')?.addEventListener('click',()=>this.dialog.querySelector<HTMLButtonElement>('[data-tab=medals]')!.click())

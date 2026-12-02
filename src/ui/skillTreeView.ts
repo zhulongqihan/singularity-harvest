@@ -197,10 +197,23 @@ export class SkillTreeView {
     this.stopCenter()
     this.tip.hidden = true
     const visible = this.save ? getVisibleNodes(this.save.levels) : []
-    const halfWidth = Math.max(390, ...visible.map(node => Math.abs(node.x) + 75))
+    const width = this.map.clientWidth, height = this.map.clientHeight
+    if (!width || !height) return
+    const narrow = width < 510
+    const halfWidth = Math.max(narrow ? 1 : 390, ...visible.map(node => Math.abs(node.x) + 115))
     const halfHeight = Math.max(275, ...visible.map(node => Math.abs(node.y) + 77))
-    const fit = Math.min(1.12, this.map.clientWidth/(halfWidth*2), this.map.clientHeight/(halfHeight*2))
-    const target = this.map.clientWidth < 510 ? Math.max(.55,Math.min(1,this.map.clientWidth/535)) : Math.max(.34, fit)
+    const fit = Math.min(1.12, width/(halfWidth*2), height/(halfHeight*2))
+    let target = fit
+    if (narrow) {
+      // Keep the original reading size when the actual glyphs and labels fit.
+      const readingScale = Math.max(.55,Math.min(1,width/535))
+      const fits = visible.every(node => {
+        const box = this.world.querySelector<SVGGElement>(`[data-node="${node.id}"]`)!.getBBox()
+        return Math.max(Math.abs(node.x + box.x), Math.abs(node.x + box.x + box.width)) * readingScale <= width/2
+          && Math.max(Math.abs(node.y + box.y), Math.abs(node.y + box.y + box.height)) * readingScale <= height/2
+      })
+      target = fits ? readingScale : Math.min(readingScale, fit)
+    }
     const fromX=this.panX, fromY=this.panY, fromScale=this.scale
     const render = (fraction: number) => {
       const remaining = (1 - fraction) ** 3
@@ -220,7 +233,7 @@ export class SkillTreeView {
   }
   private zoom(value:number, x?:number, y?:number) {
     this.stopCenter()
-    const next = Math.min(2.0, Math.max(.34, value))
+    const next = Math.min(2.0, Math.max(Math.min(.34,this.scale), value))
     const r = this.map.getBoundingClientRect()
     const ax = x === undefined ? 0 : x-r.left-r.width/2
     const ay = y === undefined ? 0 : y-r.top-r.height/2
@@ -314,9 +327,21 @@ export class SkillTreeView {
   }
   private buy(): boolean {
     const id = this.selected
-    if (!this.save || !this.actions.onPurchase(id)) return false
+    if (!this.save) return false
+    const wasCentered = Math.abs(this.panX) <= 6 && Math.abs(this.panY) <= 6
+    const prior = new Set(getVisibleNodes(this.save.levels).map(n => n.id))
+    if (!this.actions.onPurchase(id)) return false
     if (!this.host.hidden) {
       this.refresh(this.save)
+      if (wasCentered) {
+        const field = this.map.getBoundingClientRect()
+        const clipped = getVisibleNodes(this.save.levels).some(n => {
+          if (prior.has(n.id)) return false
+          const box = this.world.querySelector<SVGGElement>(`[data-node="${n.id}"]`)!.getBoundingClientRect()
+          return box.left < field.left || box.right > field.right || box.top < field.top || box.bottom > field.bottom
+        })
+        if (clipped) this.center(true)
+      }
       const node = this.world.querySelector(`[data-node="${id}"]`)!
       const ripple = document.createElementNS('http://www.w3.org/2000/svg','circle')
       ripple.setAttribute('class','atlas-ripple')

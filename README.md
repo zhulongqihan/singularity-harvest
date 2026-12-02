@@ -4,7 +4,7 @@
 第二张从黑洞的另一侧绕过来，缺口还是严丝合缝。<br>
 暗房里只有你。快门还在你手上。
 
-**[在线试玩 v1.0.0](https://zhulongqihan.github.io/singularity-harvest/)** · [正式版标签](https://github.com/zhulongqihan/singularity-harvest/tree/v1.0.0)
+**[在线试玩 v1.0.1](https://zhulongqihan.github.io/singularity-harvest/)** · [正式版标签](https://github.com/zhulongqihan/singularity-harvest/tree/v1.0.1)
 
 ![开屏：右侧的引力透镜与程序化吸积盘](docs/screenshots/01-title.png)
 

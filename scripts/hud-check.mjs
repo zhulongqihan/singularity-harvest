@@ -83,6 +83,56 @@ async function settleFixture(page,tier) {
   return result
 }
 
+async function checkAtlasCenter(page) {
+  const world=page.locator('.atlas-world')
+  const pose=()=>world.getAttribute('transform')
+  const save={...firstSave,runs:2,dust:2000}
+  for(const [width,pan,expectMovement] of [[390,0,true],[810,0,true],[390,18,false],[1280,0,false]]) {
+    await page.setViewportSize({width,height:844})
+    await page.evaluate(({key,save})=>localStorage.setItem(key,JSON.stringify(save)),{key,save})
+    await page.reload();await page.locator('[data-act=tree]').click()
+    if (width===390) assert.equal(await page.locator('[data-map=scale]').textContent(),'73%','retain the narrow opening scale')
+    const beforeViewport=await world.evaluate(el=>{
+      const {a,e}=el.getScreenCTM()
+      const right=el.ownerSVGElement.getBoundingClientRect().right
+      return {scale:a,x:e,right}
+    })
+    await page.locator('[data-node=wpn_saw]').click()
+    if(pan) {
+      const r=await page.locator('.atlas-map').boundingBox()
+      await page.mouse.move(r.x+48,r.y+70);await page.mouse.down()
+      await page.mouse.move(r.x+48+pan,r.y+70,{steps:3});await page.mouse.up()
+    }
+    const before=await pose()
+    await page.locator('[data-map=buy]').click()
+    await page.locator('[data-node=wpn_shrapnel]').waitFor()
+    await page.waitForTimeout(320)
+    assert.equal((await pose())!==before,expectMovement,'atlas reveal, width '+width+' pan '+pan)
+    if(width===810) {
+      const label=await page.locator('[data-node=wpn_shrapnel] .atlas-label').evaluate(el=>{
+        const nodeX=el.parentNode.transform.baseVal.getItem(0).matrix.e, b=el.getBBox()
+        return {nodeX,edge:nodeX+b.x+b.width}
+      })
+      assert(beforeViewport.x+beforeViewport.scale*label.nodeX<beforeViewport.right,'node center already fit')
+      assert(beforeViewport.x+beforeViewport.scale*label.edge>beforeViewport.right,'its label required a refit')
+    }
+    if(expectMovement) {
+      const inside=await page.locator('.atlas-map').evaluate(map=>{
+        const bounds=map.getBoundingClientRect()
+        return [...map.querySelectorAll('[data-node]')].every(node=>{
+          const r=node.getBoundingClientRect()
+          return r.left>=bounds.left && r.right<=bounds.right && r.top>=bounds.top && r.bottom<=bounds.bottom
+        })
+      })
+      assert(inside,'complete newly revealed labels fit at width '+width)
+      const fitted=await pose()
+      await page.locator('[data-map=buy]').click()
+      await page.waitForTimeout(320)
+      assert.equal(await pose(),fitted,'repeat level with no new nodes preserves framing')
+    }
+  }
+  console.log('  Atlas framing: narrow and label-edge reveals refit, manual pan and in-bounds reveals stay put')
+}
 export async function runHudChecks(browser) {
   const server=await createServer({root,logLevel:'error',server:{host:'127.0.0.1',port:0,hmr:false,watch:null}})
   let context
@@ -156,6 +206,7 @@ export async function runHudChecks(browser) {
         await phase(page,'playing')
       }
     }
+    await checkAtlasCenter(page)
     assert.deepEqual(errors,[])
     console.log('PASS HUD: 4 launch + 4 resize targets, 4 personal-record cases, 2 consecutive overdrive tiers, 0 console / page errors.')
   } finally {
