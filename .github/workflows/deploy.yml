@@ -26,7 +26,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'singularity-pages-promotion' || format('singularity-verify-{0}', github.ref) }}
+  group: ${{ github.event_name == 'pull_request' && format('singularity-pr-{0}', github.event.pull_request.number) || format('singularity-{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
