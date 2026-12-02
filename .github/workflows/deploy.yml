@@ -1,17 +1,37 @@
-name: Deploy game to Pages
+name: Verify and publish game
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Successful main push run ID containing the tested verified-dist artifact
+        type: string
+        required: true
+      review:
+        description: Acceptance basis for this exact artifact
+        type: choice
+        options:
+          - device-and-player-review
+          - automated-public-candidate
+        default: device-and-player-review
+      accepted:
+        description: Publish this verified build according to the selected acceptance basis
+        type: boolean
+        required: true
+        default: false
+
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'workflow_dispatch' && 'singularity-pages-promotion' || format('singularity-verify-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build:
+  validate:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,19 +41,132 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Check seeded campaigns and viewport economy
+        run: |
+          mkdir -p output
+          node scripts/balance-report.mjs > output/balance.csv
       - run: npm run build
-      - uses: actions/configure-pages@v6
+      - if: github.event_name == 'pull_request'
+        run: npx playwright install --with-deps chromium
+      - if: github.event_name == 'push'
+        run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run smoke
+      - run: node scripts/save-check.mjs
+      - if: github.event_name == 'push'
+        name: Verify save handoff in Firefox and WebKit
+        run: |
+          node scripts/save-check.mjs firefox
+          node scripts/save-check.mjs webkit
+      - if: github.event_name == 'push'
+        run: npm run playtest
+      - if: github.event_name == 'push'
+        name: Play both saw trials and the focus challenge
+        run: |
+          node scripts/saw-check.mjs
+          node scripts/focus-check.mjs
+      - if: github.event_name == 'push'
+        run: node scripts/audio-check.mjs
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: balance-observations
+          path: output/balance.csv
+          if-no-files-found: error
+          retention-days: 90
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verification-diagnostics
+          path: |
+            output/tmp/*.png
+            output/audio-check/results.json
+
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check approval and candidate provenance
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate_run }}
+          ACCEPTED: ${{ inputs.accepted }}
+        run: |
+          test "$ACCEPTED" = true
+          [[ "$CANDIDATE" =~ ^[0-9]+$ ]]
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE" |
+            jq -er 'select(.path == ".github/workflows/deploy.yml" and .event == "push" and .head_branch == "main" and .conclusion == "success") | .head_sha[0:8]')
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          name: verified-dist
+          path: dist
+      - run: node scripts/release-check.mjs verify
+      - name: Restrict automated-only publication to labelled release candidates
+        if: inputs.review == 'automated-public-candidate'
+        run: jq -e '.version | test("-rc[.][0-9]+$")' dist/release.json
+      - name: Match build revision to candidate commit
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: jq -e --arg rev "$REVISION" '.revision == $rev' dist/release.json
+      - run: npx playwright install --with-deps chromium
+      - run: npm run smoke
+      - run: node scripts/save-check.mjs
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
   deploy:
-    needs: build
+    needs: prepare
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.publish.outputs.page_url }}
+    outputs:
+      url: ${{ steps.publish.outputs.page_url }}
     steps:
-      - name: Publish
-        id: deployment
+      - id: publish
         uses: actions/deploy-pages@v5
-
+  check-live:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          name: verified-dist
+          path: dist
+      - run: npx playwright install --with-deps chromium
+      - env:
+          PAGES_URL: ${{ needs.deploy.outputs.url }}
+        run: npm run smoke -- "$PAGES_URL"
