@@ -91,4 +91,6 @@ node scripts/save-check.mjs webkit
 
 当前候选的存档标识为 `singularity-harvest:save`、格式 3。v1.0.1 读取旧键，首轮候选 1.1.0-rc.1 仅读取旧格式。回退前需用候选版已经写入的存档验证能继续航行、购买并保留进度。首次切换没有同格式的历史工件时，以兼容当前存档的修复构建恢复。工件过期后需重新构建并验收。在线页首次加载后可断网继续当前会话，断网重新打开请使用完整离线包。
 
+首次公开发布的 v3 存档兼容样本来自提交 `17ad63e0`。验证回退时可从发布页下载 `singularity-harvest-1.1.0-rc.2.zip`，核对 ZIP 的 SHA-256 为 `ab5f5be87dd4a201f6d7db9718e8677b1237399a63c9b7578e7cdba7383c1c0b`，解压后使用独立浏览器存档测试。[候选版与离线包](https://github.com/zhulongqihan/singularity-harvest/releases/tag/v1.1.0-rc.2)
+
 [查看世界观设计与调研依据（含结局）](docs/LORE_BIBLE.md)
