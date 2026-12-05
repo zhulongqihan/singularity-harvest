@@ -6,9 +6,6 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const temp = resolve(root,'output/audio-check/temp')
-await mkdir(temp,{recursive:true})
-for (const key of ['TEMP','TMP','TMPDIR'])process.env[key]=temp
 const browserCache = resolve(root, 'output/test-browsers')
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(browserCache)) process.env.PLAYWRIGHT_BROWSERS_PATH = browserCache
 const playwright = await import('playwright')
